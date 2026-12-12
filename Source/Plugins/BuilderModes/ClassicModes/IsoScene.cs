@@ -237,6 +237,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					}
 					else { imageTimer.Stop(); loadFrames=0; }
 					DrawScene();
+					DrawCells();
 					DrawControls();
 				}
 				finally {renderer.Finish();}
@@ -428,7 +429,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			var highlight=Mode.HighlightedObject;
 			double step=Math.Max(0.125,General.Map.Grid.GridSizeF);
-			while(step*camera.Zoom<15) step*=2;
+			while(step*camera.Zoom<(CellsActive?3:15)) step*=2;
 			var focus=camera.Unproject(camera.Width/2,camera.Height/2,baseZ);
 			double reach=(camera.Width+camera.Height)*2/camera.Zoom;
 			var grid=RGB(26,38,52);
@@ -446,7 +447,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			{
 				if(current!=f.Image) { Flush(current); current=f.Image; }
 				Emit(f.A,f.Color); Emit(f.B,f.Color); Emit(f.C,f.Color);
-				if(!f.Wall && (Mode is DrawGeometryMode || Mode is VerticesMode || Mode is DragGeometryMode))
+				if(!f.Wall && (CellsActive || Mode is DrawGeometryMode || Mode is VerticesMode || Mode is DragGeometryMode))
 				{
 					Flush(current); FloorGrid(f,step); Flush();
 				}
@@ -565,13 +566,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			int w=camera.Width,h=camera.Height;
 			Panel(0,0,w,36,Ink);
 			Text(56,7,"ISO",Mint);
-			Text(w/2,7,Mode.Attributes.DisplayName+"     /     "+Math.Round(camera.Yaw)+"° orbit     "+Math.Round(camera.Tilt)+"° elevation     /     Grid "+General.Map.Grid.GridSizeF,White);
-			string[] tools={"PAN","ZOOM","ORBIT","FIT",roofs?"FLOOR":"CEIL"};
+			Text(w/2,7,(CellsActive?"CELLS   "+cells.Count+" selected":Mode.Attributes.DisplayName)+"     /     "+Math.Round(camera.Yaw)+"° orbit     "+Math.Round(camera.Tilt)+"° elevation     /     Grid "+General.Map.Grid.GridSizeF,White);
+			string[] tools=CellsActive?new[]{"PAN","ZOOM","ORBIT","FIT",roofs?"FLOOR":"CEIL","CELLS","+8","-8","CUT"}:
+				new[]{"PAN","ZOOM","ORBIT","FIT",roofs?"FLOOR":"CEIL","CELLS"};
 			for(int i=0;i<tools.Length;i++)
 			{
 				bool hover=mouse.X>w-78 && mouse.Y>=54+i*40 && mouse.Y<94+i*40;
 				Panel(w-78,54+i*40,74,37,hover?RGB(47,93,97):RGB(30,49,65));
-				Text(w-41,63+i*40,tools[i],i==2?Mint:White);
+				Text(w-41,63+i*40,tools[i],i==2 || (i==5 && CellsActive)?Mint:White);
 			}
 			if(w>550 && h>300)
 			{
@@ -593,14 +595,19 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					var f=target.Value;
 					detail=f.Kind+"   "+Material(f.Room,f.Side,f.Kind)+"    /    Alt + RMB   Texture";
 				}
-				if(detail.Length>0 && !IsHidden(item))
+				if(CellsActive)
+				{
+					var room=hoverCell.HasValue?Room(hoverCell.Value):null;
+					detail=room==null?"Paint squares on a surface":stepSize+" x "+stepSize+"    Floor "+room.FloorHeight+"    Ceiling "+room.CeilHeight;
+				}
+				if(detail.Length>0 && (CellsActive || !IsHidden(item)))
 				{
 					Panel(12,h-68,354,31,Ink);
 					Text(189,h-62,detail,Gold);
 				}
 			}
 			Panel(0,h-30,w,30,Ink);
-			Text(w/2,h-26,w>850?"Middle drag   Orbit      ·      Shift + middle   Pan      ·      Wheel   Zoom      ·      V   L   S   T   Tools      ·      Alt + RMB   Texture":"Middle drag   Orbit     ·     Wheel   Zoom     ·     Alt + RMB   Texture",Muted);
+			Text(w/2,h-26,CellsActive?"LMB paint   RMB erase   PgUp/Dn height   Shift ceiling   Arrows shift   Ctrl+Arrows move   Enter cut   Esc clear":w>850?"Middle drag   Orbit      ·      Shift + middle   Pan      ·      Wheel   Zoom      ·      V   L   S   T   Tools      ·      Alt + RMB   Texture":"Middle drag   Orbit     ·     Wheel   Zoom     ·     Alt + RMB   Texture",Muted);
 		}
 	}
 }

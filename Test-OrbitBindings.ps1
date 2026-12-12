@@ -36,3 +36,15 @@ foreach($part in 'UPPER','LOWER','MIDDLE'){
 if($walls::Choose('-', $true, $true, '-', 'BRICK') -ne 'BRICK'){throw 'Blank override failed'}
 if($walls::Choose('-', $true, $true, '-', '-')){throw 'Empty texture assigned'}
 '14 wall texture choice checks passed'
+$cellPlan=$plugin.GetType($ns+'CellPlan',$true)
+if($cellPlan::Check() -ne 511){throw 'Cell coverage failed'}
+foreach($step in 0.5,1,8,16,32,64,128,256){
+ foreach($origin in -64,0,8){
+  foreach($index in -6,-1,0,1,6){
+   foreach($fraction in 0,0.5,0.999){
+    if($cellPlan::Index(($origin+($index+$fraction)*$step),$origin,$step) -ne $index){throw 'Cell grid mismatch'}
+   }
+  }
+ }
+}
+'511 cell footprints and 360 grid coordinate checks passed'

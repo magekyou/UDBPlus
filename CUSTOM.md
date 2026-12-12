@@ -27,6 +27,24 @@ ISO projects real map coordinates. You can select, edit properties, drag, draw, 
 
 Isolation is visual. Standard shared vertices, sidedefs, snapping, global actions and scripts still operate on the same map. Changing a common boundary can affect an adjoining hidden room. Use a test copy for initial evaluation, especially for overlapping 3D floors or scripted sectors.
 
+### CELLS
+
+In ISO, click CELLS on the right to switch to the grid tool. The active UDB grid spacing and origin define each square. Changing grid size clears the pending selection. Work inside flat, visible sectors with an unrotated grid. Select complete squares. If a wall crosses a square, reduce the grid size.
+
+| Control | Result |
+| --- | --- |
+| Left drag / right drag | Paint / erase squares without cutting |
+| Arrow keys | Shift the preview by one square |
+| +8 / −8 or Page Up / Down | Raise or lower the floor, or the ceiling in CEIL view |
+| Ctrl + wheel / Shift + wheel | Adjust floor / ceiling by 8 |
+| Ctrl + arrow | Shift surface properties by one cell, swapping with the displaced cells |
+| CUT or Enter | Cut and select the resulting sectors for regular editing |
+| Escape | Clear the selection, then exit CELLS |
+| Delete or Backspace | Clear the cell selection |
+| Ctrl + Z | Undo a committed edit |
+
+Height edits automatically cut the footprint and keep the squares active for further edits. Rectangles are combined within each room when possible. Movement cuts individual source and destination squares, then transfers heights, flats and brightness. Things, triggers, tags and wall textures stay in place. Try a copy of the map first.
+
 ### Thing sprites
 
 The ISO cutaway uses loaded Thing sprites with directional frames, mirroring, sprite offsets and scale. In Things Mode (T), click the visible sprite to select, or right-drag to move. Hovered and selected Things show a direction ring. Missing sprites and ceiling view use markers. This is an overlay with back-to-front sprite ordering. Walls do not occlude it. Models, translucent effects and advanced lighting can differ from Visual Mode.

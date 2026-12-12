@@ -199,7 +199,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 		internal void Stop(bool restore)
 		{
-			stopped=true;
+			stopped=true; StopCells();
 			Application.RemoveMessageFilter(this);
 			General.Interface.OnEditFormValuesChanged-=PreviewEdit;
 			imageTimer.Dispose();
@@ -328,6 +328,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(stopped || display.IsDisposed || !display.IsHandleCreated || Mode==null) return false;
 			const int Move=0x200,Left=0x201,LeftUp=0x202,Right=0x204,RightUp=0x205,Middle=0x207,MiddleUp=0x208,Wheel=0x20A;
 			int msg=m.Msg;
+			if(cellMode && !(Mode is SectorsMode)) StopCells();
+			if(msg==0x100 && CellsActive && display.FindForm()==Form.ActiveForm && display.ContainsFocus &&
+				CellKey((Keys)m.WParam.ToInt32())) return true;
 			if(m.HWnd!=display.Handle && !(msg==Wheel && display.ContainsFocus)) return false;
 			if((msg==0x100 || msg==0x104) && Active && !dragging && Control.ModifierKeys==Keys.Alt)
 			{
@@ -343,7 +346,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				close(); return true;
 			}
 			if(msg==ignoreUp && ignoreUp!=0) {ignoreUp=0;return true;}
-			if(msg==0x215) {gesture=Gesture.None; dragging=false;return false;}
+			if(msg==0x215) {gesture=Gesture.None; dragging=false; painting=false;return false;}
 			if(msg<Move || msg>Wheel) return false;
 			long bits=m.LParam.ToInt64();
 			var p=new Point((short)bits,(short)(bits>>16));
@@ -367,22 +370,24 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 			if(msg==Wheel)
 			{
+				if(CellsActive && display.ClientRectangle.Contains(p) && CellMouse(msg,p,m.WParam.ToInt64())) return true;
 				if(Control.ModifierKeys!=Keys.None || dragging || !display.ClientRectangle.Contains(p)) return false;
 				double z; bool picked; Pick(p,out z,out picked);
 				camera.Magnify(p.X,p.Y,z,Math.Pow(1.2,(short)(m.WParam.ToInt64()>>16)/120.0));
 				Sync(); return true;
 			}
-			if(!dragging && msg==Middle)
+			if(!dragging && !painting && msg==Middle)
 			{
 				StartGesture((Control.ModifierKeys&Keys.Shift)!=0?Gesture.Pan:Gesture.Orbit,p,MiddleUp);return true;
 			}
-			if(!dragging && msg==Left && p.X>camera.Width-78 && p.Y>=54 && p.Y<254)
+			if(!dragging && !painting && msg==Left && p.X>camera.Width-78 && p.Y>=54 && p.Y<294)
 			{
 				int row=(p.Y-54)/40;
-				if(row==4) { ignoreUp=LeftUp; roofs=!roofs; Sync(); } else if(row==3) { ignoreUp=LeftUp; camera.Orient(45,35.26438968); Frame(); }
+				if(row==5) {ignoreUp=LeftUp; ToggleCells();} else if(row==4) { ignoreUp=LeftUp; roofs=!roofs; Sync(); } else if(row==3) { ignoreUp=LeftUp; camera.Orient(45,35.26438968); Frame(); }
 				else StartGesture(row==0?Gesture.Pan:row==1?Gesture.Zoom:Gesture.Orbit,p,LeftUp);
 				return true;
 			}
+			if(CellsActive && CellMouse(msg,p,m.WParam.ToInt64())) return true;
 			if(msg==Move)
 			{
 				if((m.WParam.ToInt64()&3)==0) dragging=false;
