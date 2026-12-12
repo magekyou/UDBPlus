@@ -12,6 +12,8 @@ For a quick trial, run **Start-ISO.cmd** after a staged build. It opens a separa
 | --- | --- |
 | Middle drag | Orbit horizontally and tilt from 15° up to a top-down view |
 | Shift + middle drag or right drag on the background | Pan |
+| Alt + right-click | Choose a texture for the exact wall band, floor or ceiling under the pointer. Orange marks a missing wall texture. |
+| CEIL / FLOOR | Switch between ceiling surfaces and the open cutaway |
 | Wheel | Zoom toward the point under the cursor |
 | Alt + arrow keys | Change yaw or tilt in steps |
 | PAN / ZOOM / ORBIT on the right | Drag a handle to change the camera |
@@ -21,7 +23,7 @@ For a quick trial, run **Start-ISO.cmd** after a staged build. It opens a separa
 | Ctrl+Shift+I or ISO | Return to the previous plan position and zoom |
 | Esc | Cancel a pending area box or exit ISO from a stable tool. Finish or cancel an in-progress drawing or transform first. |
 
-ISO projects real map coordinates. You can select, edit properties, drag, draw, transform and undo through UDB. Near-facing walls are cut away, and closed ceilings are omitted. The viewport uses schematic shades, a compass and a grid. It does not duplicate material previews or every overlay from specialized tools. Some tools outside the classic editor, including first-person Visual Mode, leave ISO.
+ISO projects real map coordinates. You can select, edit properties, drag, draw, transform and undo through UDB. The cutaway shows textured floors and walls, including the upper face over a recessed opening. CEIL previews the ceiling flats at their mapped heights. Texture alignment, lighting, masked two-sided middle textures and advanced 3D floors can differ from Visual Mode. Some tools outside the classic editor, including first-person Visual Mode, leave ISO.
 
 Isolation is visual. Standard shared vertices, sidedefs, snapping, global actions and scripts still operate on the same map. Changing a common boundary can affect an adjoining hidden room. Use a test copy for initial evaluation, especially for overlapping 3D floors or scripted sectors.
 

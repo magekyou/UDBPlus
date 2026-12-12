@@ -60,6 +60,39 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			return u>=-1e-6 && v>=-1e-6 && u+v<=1.000001;
 		}
 
+		internal static double UpperBase(double floor,double ceiling,double otherFloor,double otherCeiling)
+		{
+			return Math.Max(Math.Max(floor,Math.Min(ceiling,otherFloor)),otherCeiling);
+		}
+
+		public static int CheckInset()
+		{
+			var cam=new IsoCamera { Width=1024,Height=768,Zoom=2 };
+			int count=0;
+			foreach(int yaw in new[]{-45,0,45})
+			foreach(int tilt in new[]{15,35,65})
+			foreach(int lowered in new[]{8,32,64,96})
+			{
+				cam.Orient(yaw,tilt);
+				double z=UpperBase(0,128,0,128-lowered);
+				if(z!=128-lowered || UpperBase(0,z,0,128)<z || UpperBase(0,128,0,128)!=128)
+					throw new Exception("Upper wall limits");
+				var a=cam.Project(0,0,z); var b=cam.Project(128,0,z);
+				var c=cam.Project(128,0,128); var d=cam.Project(0,0,128);
+				foreach(int x in new[]{32,96})
+				{
+					double u,v;
+					var p=cam.Project(x,0,z+lowered/2);
+					var opening=cam.Project(x,0,z-4);
+					if((!Barycentric(p,a,b,c,out u,out v) && !Barycentric(p,a,c,d,out u,out v)) ||
+						Barycentric(opening,a,b,c,out u,out v) || Barycentric(opening,a,c,d,out u,out v))
+						throw new Exception("Upper wall hit test");
+					count++;
+				}
+			}
+			return count;
+		}
+
 		public static int Check()
 		{
 			int n=0;

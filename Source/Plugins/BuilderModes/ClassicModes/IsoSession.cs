@@ -39,6 +39,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		public override void OnActionEnd(CodeImp.DoomBuilder.Actions.Action action)
 		{
 			base.OnActionEnd(action);
+			if(InOrbit && (action.ShortName.StartsWith("raise") || action.ShortName.StartsWith("lower") ||
+				action.ShortName=="classicedit" || action.ShortName=="pasteproperties")) iso.RequestFrame();
 			if(InOrbit && action.ShortName.IndexOf("select",StringComparison.OrdinalIgnoreCase)>=0)
 				iso.TrimSelection();
 		}
@@ -149,6 +151,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					if(s!=null) sectors.Add(s);
 				}
 			}
+			imageTimer.Tick+=(sender,args)=> { imageTimer.Stop(); loadFrames++; RequestFrame(); };
+			General.Interface.OnEditFormValuesChanged+=PreviewEdit;
 			Application.AddMessageFilter(this);
 			if(sectors.Count+loose.Count+extra.Count+objects.Count>0) Isolate(sectors);
 			else
@@ -197,6 +201,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			stopped=true;
 			Application.RemoveMessageFilter(this);
+			General.Interface.OnEditFormValuesChanged-=PreviewEdit;
+			imageTimer.Dispose();
 			if(gesture!=Gesture.None && !display.IsDisposed) display.Capture=false;
 			foreach(var label in labels) label.Dispose();
 			if(restore && Mode!=null && General.Map!=null)
@@ -264,6 +270,21 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(Mode is ThingsMode)
 				foreach(var t in map.GetSelectedThings(true)) if(!shownThings.Contains(t)) {t.Selected=false;refresh=true;}
 			if(refresh) General.Interface.RedrawDisplay();
+		}
+
+		private readonly Timer imageTimer=new Timer { Interval=100 };
+		private int loadFrames;
+		private void PreviewEdit(object sender,EventArgs args) { RequestFrame(); }
+		private bool framePending;
+		internal void RequestFrame()
+		{
+			if(framePending || stopped || !display.IsHandleCreated || display.IsDisposed) return;
+			framePending=true;
+			display.BeginInvoke(new MethodInvoker(delegate {
+				framePending=false;
+				if(!stopped && !display.IsDisposed && Active && Mode!=null && General.Map!=null && !rendering)
+					renderer.Present();
+			}));
 		}
 
 		private void UpdateCursor()
@@ -355,10 +376,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			{
 				StartGesture((Control.ModifierKeys&Keys.Shift)!=0?Gesture.Pan:Gesture.Orbit,p,MiddleUp);return true;
 			}
-			if(!dragging && msg==Left && p.X>camera.Width-78 && p.Y>=54 && p.Y<214)
+			if(!dragging && msg==Left && p.X>camera.Width-78 && p.Y>=54 && p.Y<254)
 			{
 				int row=(p.Y-54)/40;
-				if(row==3) { ignoreUp=LeftUp; camera.Orient(45,35.26438968); Frame(); }
+				if(row==4) { ignoreUp=LeftUp; roofs=!roofs; Sync(); } else if(row==3) { ignoreUp=LeftUp; camera.Orient(45,35.26438968); Frame(); }
 				else StartGesture(row==0?Gesture.Pan:row==1?Gesture.Zoom:Gesture.Orbit,p,LeftUp);
 				return true;
 			}
@@ -369,6 +390,12 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 			double height; bool hit;
 			Pick(p,out height,out hit);
+			if(msg==Right && Control.ModifierKeys==Keys.Alt && !dragging && !Mode.Attributes.Volatile && target.HasValue)
+			{
+				var face=target.Value;
+				display.BeginInvoke(new MethodInvoker(delegate { PaintFace(face); }));
+				return true;
+			}
 			if(msg==Right && !hit && !Mode.Attributes.Volatile && !dragging && Control.ModifierKeys==Keys.None)
 			{
 				StartGesture(Gesture.Pan,p,RightUp);return true;

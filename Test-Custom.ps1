@@ -106,3 +106,5 @@ if($cfg -notmatch '(?s)isolateorbit\s*\{[^}]*default = 196681;'){throw 'Missing 
 $camera=$asm.GetType('CodeImp.DoomBuilder.BuilderModes.IsoCamera',$true)
 if($camera::Check() -ne 800){throw 'Camera projection suite did not finish'}
 '800 orbit, pan, zoom and picking checks passed'
+if($camera::CheckInset() -ne 72){throw 'Inset checks failed'}
+'72 upper wall and opening hit checks passed'

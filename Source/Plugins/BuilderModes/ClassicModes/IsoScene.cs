@@ -1,4 +1,5 @@
 using System;
+using CodeImp.DoomBuilder.Data;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -15,13 +16,18 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			internal Vector2D XY;
 			internal double Z,Depth;
 			internal PointF Screen;
+			internal float U,V;
 		}
 		private struct Surface
 		{
 			internal Node A,B,C;
 			internal int Color;
 			internal double Depth;
-			internal bool Wall;
+			internal Sector Room;
+			internal Sidedef Side;
+			internal Part Kind;
+			internal ImageData Image;
+			internal bool Wall {get {return Side!=null;}}
 		}
 		private readonly List<Surface> faces=new List<Surface>();
 		private readonly List<FlatVertex> batch=new List<FlatVertex>();
@@ -41,6 +47,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 		private Vector2D Pick(Point p,out double height,out bool hit)
 		{
+			target=null;
 			height=dragging?lockedZ:baseZ; hit=false;
 			if(Mode is EditSelectionMode) {height=baseZ;hit=true;return V(camera.Unproject(p.X,p.Y,baseZ));}
 			if(!dragging)
@@ -53,7 +60,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					if(!IsoCamera.Barycentric(p,f.A.Screen,f.B.Screen,f.C.Screen,out u,out v)) continue;
 					double w=1-u-v,d=w*f.A.Depth+u*f.B.Depth+v*f.C.Depth;
 					if(d>=nearest) continue;
-					nearest=d;
+					nearest=d; target=f;
 					result=f.A.XY*w+f.B.XY*u+f.C.XY*v;
 					height=w*f.A.Z+u*f.B.Z+v*f.C.Z;
 					hit=true;
@@ -89,9 +96,75 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			return V(camera.Unproject(p.X,p.Y,height));
 		}
 
-		private void Triangle(Node a,Node b,Node c,PixelColor shade,bool wall=false)
+		private enum Part { Floor, Ceiling, Upper, Middle, Lower }
+		private bool roofs;
+		private Surface? target;
+		private static string Material(Sector s,Sidedef side,Part part)
 		{
-			faces.Add(new Surface {A=a,B=b,C=c,Color=shade.ToInt(),Wall=wall,Depth=(a.Depth+b.Depth+c.Depth)/3});
+			switch(part)
+			{
+				case Part.Floor:return s.FloorTexture;
+				case Part.Ceiling:return s.CeilTexture;
+				case Part.Upper:return side.HighTexture;
+				case Part.Lower:return side.LowTexture;
+				default:return side.MiddleTexture;
+			}
+		}
+
+		private void PaintFace(Surface f)
+		{
+			if(stopped || f.Room.IsDisposed || (f.Side!=null && f.Side.IsDisposed)) return;
+			string old=Material(f.Room,f.Side,f.Kind);
+			string name=f.Wall?General.Interface.BrowseTexture(display,old):General.Interface.BrowseFlat(display,old);
+			if(stopped || string.IsNullOrEmpty(name) || name==old || f.Room.IsDisposed || (f.Side!=null && f.Side.IsDisposed)) return;
+			General.Map.UndoRedo.CreateUndo("Change ISO "+f.Kind+" texture");
+			switch(f.Kind)
+			{
+				case Part.Floor:f.Room.SetFloorTexture(name);break;
+				case Part.Ceiling:f.Room.SetCeilTexture(name);break;
+				case Part.Upper:f.Side.SetTextureHigh(name);break;
+				case Part.Lower:f.Side.SetTextureLow(name);break;
+				default:f.Side.SetTextureMid(name);break;
+			}
+			General.Map.Map.Update();
+			General.Map.Data.UpdateUsedTextures();
+			General.Map.IsChanged=true;
+			General.Interface.RefreshInfo();
+			General.Interface.RedrawDisplay();
+		}
+
+		private void Triangle(Node a,Node b,Node c,PixelColor shade,Sector room,Sidedef side,Part kind,ImageData image)
+		{
+			faces.Add(new Surface {A=a,B=b,C=c,Color=shade.ToInt(),Room=room,Side=side,Kind=kind,Image=image,
+				Depth=(a.Depth+b.Depth+c.Depth)/3});
+		}
+		private static Node UV(Node n,double u,double v,ImageData image)
+		{
+			n.U=(float)(u/(image==null || image.ScaledWidth<=0?64:image.ScaledWidth));
+			n.V=(float)(v/(image==null || image.ScaledHeight<=0?64:image.ScaledHeight));
+			return n;
+		}
+		private void Wall(Sidedef side,Part kind,Node a,Node b,double topA,double topB,PixelColor shade)
+		{
+			if(topA<=a.Z && topB<=b.Z) return;
+			var s=side.Sector;
+			string name=Material(s,side,kind);
+			var image=string.IsNullOrEmpty(name)||name=="-"?null:General.Map.Data.GetTextureImage(name);
+			if(image==null) shade=RGB(255,102,45);
+			var c=Make(b.XY,Math.Max(topB,b.Z));var d=Make(a.XY,Math.Max(topA,a.Z));
+			var line=side.Line;
+			double reference=s.CeilHeight;
+			if(kind==Part.Upper && !line.IsFlagSet(General.Map.Config.UpperUnpeggedFlag)) reference=side.Other.Sector.CeilHeight;
+			if(kind==Part.Lower && !line.IsFlagSet(General.Map.Config.LowerUnpeggedFlag)) reference=side.Other.Sector.FloorHeight;
+			if(kind==Part.Middle && line.IsFlagSet(General.Map.Config.LowerUnpeggedFlag)) reference=s.FloorHeight;
+			double x=side.OffsetX,y=side.OffsetY+reference;
+			a=UV(a,x,y-a.Z,image); b=UV(b,x+line.Length,y-b.Z,image);
+			c=UV(c,x+line.Length,y-c.Z,image); d=UV(d,x,y-d.Z,image);
+			Triangle(a,b,c,shade,s,side,kind,image); Triangle(a,c,d,shade,s,side,kind,image);
+		}
+		private void Emit(Node n,int color)
+		{
+			batch.Add(new FlatVertex {x=n.Screen.X,y=n.Screen.Y,z=1,c=color,u=n.U,v=n.V});
 		}
 		private void Emit(PointF p,int c) {batch.Add(new FlatVertex {x=p.X,y=p.Y,z=1,c=c});}
 		private void Stroke(PointF a,PointF b,float width,PixelColor color)
@@ -109,12 +182,12 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			Stroke(new PointF(p.X-size,p.Y),new PointF(p.X+size,p.Y),2*size,c);
 		}
-		private void Flush()
+		private void Flush(ImageData image=null)
 		{
 			// Keep uploads bounded on very large selections.
-			if(batch.Count<=60000) { if(batch.Count>0) renderer.RenderGeometry(batch.ToArray(),null,false); }
+			if(batch.Count<=60000) { if(batch.Count>0) renderer.RenderGeometry(batch.ToArray(),image,false); }
 			else for(int i=0;i<batch.Count;i+=60000)
-				renderer.RenderGeometry(batch.GetRange(i,Math.Min(60000,batch.Count-i)).ToArray(),null,false);
+				renderer.RenderGeometry(batch.GetRange(i,Math.Min(60000,batch.Count-i)).ToArray(),image,false);
 			batch.Clear();
 		}
 		private void Text(double x,double y,string value,PixelColor color)
@@ -151,6 +224,11 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					}
 					Panel(0,0,camera.Width,camera.Height,Ink);
 					BuildScene();
+					if(faces.Any(f=>f.Image!=null && !f.Image.IsImageLoaded))
+					{
+						if(loadFrames<50) imageTimer.Start();
+					}
+					else { imageTimer.Stop(); loadFrames=0; }
 					DrawScene();
 					DrawControls();
 				}
@@ -173,34 +251,45 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			foreach(var s in sectors)
 			{
 				var floor=Sector.GetFloorPlane(s); var ceiling=Sector.GetCeilingPlane(s);
-				int light=Math.Max(0,Math.Min(255,s.Brightness))/6;
-				var fill=s==highlighted?RGB(79,130,153):s.Selected?RGB(49,110,107):RGB(29+light,46+light,65+light);
+				int light=Math.Max(64,Math.Min(255,s.Brightness+32));
+				var fill=s==highlighted?RGB(168,216,255):s.Selected?RGB(124,255,201):RGB(light,light,light);
 				if(s.Triangles!=null)
 				{
 					var tri=s.Triangles.Vertices;
+					var plane=roofs?ceiling:floor;
+					var kind=roofs?Part.Ceiling:Part.Floor;
+					var image=General.Map.Data.GetFlatImage(Material(s,null,kind));
 					for(int i=0;i+2<tri.Count;i+=3)
-						Triangle(Make(tri[i],floor.GetZ(tri[i])),Make(tri[i+1],floor.GetZ(tri[i+1])),Make(tri[i+2],floor.GetZ(tri[i+2])),fill);
+					{
+						var p=tri[i];var q=tri[i+1];var r=tri[i+2];
+						Triangle(UV(Make(p,plane.GetZ(p)),p.x,-p.y,image),UV(Make(q,plane.GetZ(q)),q.x,-q.y,image),
+							UV(Make(r,plane.GetZ(r)),r.x,-r.y,image),fill,s,null,kind,image);
+					}
 				}
 				foreach(var side in s.Sidedefs)
 				{
 					var l=side.Line;
 					var va=side.IsFront?l.Start:l.End;var vb=side.IsFront?l.End:l.Start;
 					var a=Make(va.Position,floor.GetZ(va.Position));var b=Make(vb.Position,floor.GetZ(vb.Position));
-					Handle(va,a);Handle(vb,b);
-					outlines.Add(Tuple.Create(a,b,l));
-					// Remove camera-facing outer walls so the nearest rooms stay accessible.
-					if(b.Screen.X<=a.Screen.X || camera.Tilt>=89.99) continue;
-					double za=ceiling.GetZ(va.Position),zb=ceiling.GetZ(vb.Position);
-					if(side.Other!=null && Visible(side.Other.Sector))
+					double za=ceiling.GetZ(a.XY),zb=ceiling.GetZ(b.XY);
+					var oa=roofs?Make(a.XY,za):a;var ob=roofs?Make(b.XY,zb):b;
+					Handle(va,oa);Handle(vb,ob);
+					outlines.Add(Tuple.Create(oa,ob,l));
+					if(roofs || b.Screen.X<=a.Screen.X || camera.Tilt>=89.99) continue;
+					int brightness=a.Depth<b.Depth?light:light*9/10;
+					var shade=l==highlighted?RGB(255,204,120):l.Selected?RGB(124,255,201):RGB(brightness,brightness,brightness);
+					if(side.Other==null)
 					{
-						var adjacent=Sector.GetFloorPlane(side.Other.Sector);
-						za=Math.Min(za,adjacent.GetZ(va.Position)); zb=Math.Min(zb,adjacent.GetZ(vb.Position));
+						Wall(side,Part.Middle,a,b,za,zb,shade);
+						continue;
 					}
-					if(za<=a.Z && zb<=b.Z) continue;
-					var c=Make(vb.Position,Math.Max(zb,b.Z));var d=Make(va.Position,Math.Max(za,a.Z));
-					var shade=l==highlighted?RGB(170,122,69):l.Selected?RGB(44,115,106):
-						(a.Depth<b.Depth?RGB(48,66,86):RGB(40,54,72));
-					Triangle(a,b,c,shade,true); Triangle(a,c,d,shade,true);
+					var other=side.Other.Sector;
+					var low=Sector.GetFloorPlane(other); var high=Sector.GetCeilingPlane(other);
+					double la=Math.Min(za,low.GetZ(a.XY)),lb=Math.Min(zb,low.GetZ(b.XY));
+					Wall(side,Part.Lower,a,b,la,lb,shade);
+					var ua=Make(a.XY,IsoCamera.UpperBase(a.Z,za,la,high.GetZ(a.XY)));
+					var ub=Make(b.XY,IsoCamera.UpperBase(b.Z,zb,lb,high.GetZ(b.XY)));
+					Wall(side,Part.Upper,ua,ub,za,zb,shade);
 				}
 			}
 			foreach(var l in extra.Where(l=>!l.IsDisposed && l.Front==null && l.Back==null))
@@ -236,11 +325,19 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			for(double y=start;y<focus.Y+reach;y+=step)
 				Stroke(camera.Project(focus.X-reach,y,baseZ),camera.Project(focus.X+reach,y,baseZ),1,grid);
 			faces.Sort((a,b)=>b.Depth.CompareTo(a.Depth));
+			Flush();
+			ImageData current=null;
 			foreach(var f in faces)
 			{
-				Emit(f.A.Screen,f.Color); Emit(f.B.Screen,f.Color); Emit(f.C.Screen,f.Color);
-				if(!f.Wall) FloorGrid(f,step);
+				if(current!=f.Image) { Flush(current); current=f.Image; }
+				Emit(f.A,f.Color); Emit(f.B,f.Color); Emit(f.C,f.Color);
+				if(!f.Wall && (Mode is DrawGeometryMode || Mode is VerticesMode || Mode is DragGeometryMode))
+				{
+					Flush(current); FloorGrid(f,step); Flush();
+				}
 			}
+			Flush(current);
+
 			foreach(var outline in outlines)
 			{
 				var l=outline.Item3;
@@ -352,8 +449,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			Panel(0,0,w,36,Ink);
 			Text(56,7,"ISO",Mint);
 			Text(w/2,7,Mode.Attributes.DisplayName+"     /     "+Math.Round(camera.Yaw)+"° orbit     "+Math.Round(camera.Tilt)+"° elevation     /     Grid "+General.Map.Grid.GridSizeF,White);
-			string[] tools={"PAN","ZOOM","ORBIT","FIT"};
-			for(int i=0;i<4;i++)
+			string[] tools={"PAN","ZOOM","ORBIT","FIT",roofs?"FLOOR":"CEIL"};
+			for(int i=0;i<tools.Length;i++)
 			{
 				bool hover=mouse.X>w-78 && mouse.Y>=54+i*40 && mouse.Y<94+i*40;
 				Panel(w-78,54+i*40,74,37,hover?RGB(47,93,97):RGB(30,49,65));
@@ -374,6 +471,11 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				if(item is Linedef) {var l=(Linedef)item; detail="Line "+l.Index+"    "+Math.Round(l.Length,1)+" u    /    Ctrl+Shift+B   Build";}
 				if(item is Sector) {var s=(Sector)item; detail="Sector "+s.Index+"    Floor "+s.FloorHeight+"    Ceiling "+s.CeilHeight;}
 				if(item is Thing) {var t=(Thing)item; detail="Thing "+t.Index+"    Type "+t.Type;}
+				if(target.HasValue && target.Value.Wall && !target.Value.Side.IsDisposed && !dragging)
+				{
+					var f=target.Value;
+					detail=f.Kind+"   "+Material(f.Room,f.Side,f.Kind)+"    /    Alt + RMB   Texture";
+				}
 				if(detail.Length>0 && !IsHidden(item))
 				{
 					Panel(12,h-68,354,31,Ink);
@@ -381,7 +483,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				}
 			}
 			Panel(0,h-30,w,30,Ink);
-			Text(w/2,h-26,w>850?"Middle drag   Orbit      ·      Shift + middle   Pan      ·      Wheel   Zoom      ·      V   L   S   T   Tools      ·      Ctrl+Shift+I   Return":"Middle drag   Orbit     ·     Wheel   Zoom     ·     Ctrl+Shift+I   Return",Muted);
+			Text(w/2,h-26,w>850?"Middle drag   Orbit      ·      Shift + middle   Pan      ·      Wheel   Zoom      ·      V   L   S   T   Tools      ·      Alt + RMB   Texture":"Middle drag   Orbit     ·     Wheel   Zoom     ·     Alt + RMB   Texture",Muted);
 		}
 	}
 }
