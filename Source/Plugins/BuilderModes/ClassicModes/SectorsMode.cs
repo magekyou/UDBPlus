@@ -45,7 +45,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			  UseByDefault = true,
 			  SafeStartMode = true)]
 
-	public class SectorsMode : BaseClassicMode
+	public partial class SectorsMode : BaseClassicMode
 	{
 		#region ================== Constants
 

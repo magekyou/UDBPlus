@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
 using CodeImp.DoomBuilder.Actions;
 using CodeImp.DoomBuilder.Geometry;
 using CodeImp.DoomBuilder.Map;
@@ -11,86 +13,258 @@ namespace CodeImp.DoomBuilder.BuilderModes
 	public partial class BaseVisualMode
 	{
 		[BeginAction("extrudewall")]
-		private void ExtrudeWall()
+		private void ExtrudeWall() { BuildFromWall(false); }
+
+		[BeginAction("blockoutwall")]
+		private void BlockoutWall() { BuildFromWall(true); }
+
+		private BlockPlan lastBlock;
+
+		[BeginAction("repeatblock")]
+		private void RepeatBlock()
 		{
-			var wall = target.picked as VisualGeometry;
-			var side = wall == null ? null : wall.Sidedef;
-			if(side == null || side.IsDisposed || !side.IsFront || side.Other != null ||
-				side.Line.Action != 0 || side.Line.Tag != 0 || side.Sector.Tag != 0 || side.Sector.Effect != 0)
+			if(lastBlock==null) { General.Interface.DisplayStatus(StatusType.Warning,"Build from a wall first."); return; }
+			BuildFromWall(false,lastBlock);
+		}
+
+		private void BuildFromWall(bool options,BlockPlan repeat=null)
+		{
+			var wall=target.picked as VisualGeometry;
+			var side=wall==null ? null : wall.Sidedef;
+			if(side==null || side.IsDisposed || !side.IsFront || side.Other!=null || side.Line.Action!=0 ||
+				side.Line.Tags.Any(t=>t!=0) || side.Sector.Tags.Any(t=>t!=0) || side.Sector.Effect!=0 ||
+				side.Sector.FloorSlope.GetLengthSq()>0 || side.Sector.CeilSlope.GetLengthSq()>0 ||
+				side.Sector.Sidedefs.Any(s=>!double.IsNaN(s.Line.Start.ZFloor) || !double.IsNaN(s.Line.Start.ZCeiling)) ||
+				side.Line.Length<32 || side.Sector.CeilHeight-side.Sector.FloorHeight<64)
 			{
-				General.Interface.DisplayStatus(StatusType.Warning, "Aim at a plain one-sided wall in an untagged sector.");
+				General.Interface.DisplayStatus(StatusType.Warning,"Aim at a plain exterior wall at least 32 wide with 64 headroom in a flat untagged sector.");
 				return;
 			}
-
-			var map = General.Map.Map;
-			var line = side.Line;
-			var a = line.Start.Position;
-			var b = line.End.Position;
-			var v = b - a;
-			if(v.GetLength() < 32)
+			var builder=new WallBuilder(side,GetHitPosition());
+			BlockPlan plan;
+			int grid=Math.Max(1,General.Map.Grid.GridSize);
+			if(repeat!=null)
 			{
-				General.Interface.DisplayStatus(StatusType.Warning, "Use a wall at least 32 units wide.");
-				return;
-			}
-
-			// The front sector is to the right of the directed linedef.
-			int depth = Math.Max(32, General.Map.Grid.GridSize * 4);
-			int digits = General.Map.FormatInterface.VertexDecimals;
-			double scale = depth / v.GetLength();
-			var delta = new Vector2D(Math.Round(-v.y * scale, digits), Math.Round(v.x * scale, digits));
-			var cfg = General.Map.Config;
-			var points = new List<DrawnVertex>();
-			foreach(var p in new[] { a, a + delta, b + delta, b })
-			{
-				if(p.x < cfg.LeftBoundary || p.x > cfg.RightBoundary || p.y < cfg.BottomBoundary || p.y > cfg.TopBoundary)
+				if(repeat.EntryWidth>builder.Width || (repeat.Kind==BuildKind.Resize && repeat.Width!=builder.Width))
 				{
-					General.Interface.DisplayStatus(StatusType.Warning, "Extension exceeds map boundaries.");
+					General.Interface.DisplayStatus(StatusType.Warning,"Choose a wider wall or adjust the dimensions with Build from Wall.");
 					return;
 				}
-				points.Add(new DrawnVertex { pos = p, stitch = true, stitchline = true });
+				plan=repeat;
 			}
-
-			var box = new ExtrusionBox(a.x, a.y, b.x, b.y, delta.x, delta.y);
-			foreach(var other in map.Linedefs)
+			else if(options)
 			{
-				if(other == line) continue;
-				var p = other.Start.Position;
-				var q = other.End.Position;
-				if(box.Blocked(p.x,p.y,q.x,q.y,other.Start == line.Start || other.Start == line.End,
-					other.End == line.Start || other.End == line.End))
+				using(var window=new BlockWindow(builder.Width,grid,side.Sector.CeilHeight-side.Sector.FloorHeight,builder.Validate))
 				{
-					General.Interface.DisplayStatus(StatusType.Warning, "Existing geometry blocks this extension. Reduce the grid size.");
-					return;
+					if(window.ShowDialog(General.Interface)!=System.Windows.Forms.DialogResult.OK) return;
+					plan=window.Plan;
 				}
 			}
-
+			else plan=new BlockPlan(BuildKind.Room,builder.Width,Math.Min(8192,Math.Max(32,grid*4)),0,3);
+			if(plan==null || side.IsDisposed) return;
+			string problem=builder.Validate(plan);
+			if(problem!=null) { General.Interface.DisplayStatus(StatusType.Warning,problem); return; }
 			ClearSelection();
-			int count = map.Sectors.Count;
-			int lines = map.Linedefs.Count;
-			General.Map.UndoRedo.CreateUndo("Extrude wall " + depth + " units");
-			if(!Tools.DrawLines(points, false, false) || map.Sectors.Count != count + 1 ||
-				map.Linedefs.Count != lines + 3 || side.IsDisposed || side.Other == null || side.Other.Sector == side.Sector)
+
+			General.Map.UndoRedo.CreateUndo("UDBPlus "+plan.Kind);
+			try
+			{
+				builder.Apply(plan);
+				General.Map.Map.ClearAllSelected();
+				General.Map.Map.Update();
+				General.Map.Data.UpdateUsedTextures();
+				General.Map.IsChanged=true;
+			}
+			catch(Exception ex)
 			{
 				General.Map.UndoRedo.WithdrawUndo();
+
 				ResourcesReloaded();
-				General.Interface.DisplayStatus(StatusType.Warning, "Could not attach a room. Drawing reverted.");
+				General.Interface.DisplayStatus(StatusType.Warning,"Construction reverted. "+ex.Message);
 				return;
 			}
-			var room = side.Other.Sector;
-			room.FloorHeight = side.Sector.FloorHeight;
-			room.CeilHeight = side.Sector.CeilHeight;
-			room.Brightness = side.Sector.Brightness;
-			room.SetFloorTexture(side.Sector.FloorTexture);
-			room.SetCeilTexture(side.Sector.CeilTexture);
-			side.SetTextureMid("-");
-			side.Other.SetTextureMid("-");
-			line.ApplySidedFlags();
-			map.ClearAllSelected();
-			map.Update();
-			General.Map.Data.UpdateUsedTextures();
-			General.Map.IsChanged = true;
 			ResourcesReloaded();
-			General.Interface.DisplayStatus(StatusType.Action, "Extended wall by " + depth + " units.");
+			lastBlock=plan;
+			General.Interface.DisplayStatus(StatusType.Action,plan.Kind+" built, "+plan.Depth+" units deep.");
+		}
+	}
+
+	internal sealed class WallBuilder
+	{
+		private readonly Sidedef side;
+		private readonly Sector source;
+		private readonly Linedef wall;
+		private readonly Vector2D origin, axis, normal;
+		private readonly double length, aim;
+		private readonly string texture;
+		internal readonly int Width;
+		private Vector2D a,b,offset;
+		private int tag;
+		private readonly Dictionary<Point,Vector2D> positions=new Dictionary<Point,Vector2D>();
+
+		internal WallBuilder(Sidedef side,Vector2D hit)
+		{
+			this.side=side; source=side.Sector; wall=side.Line;
+			origin=wall.Start.Position;
+			length=wall.Length; Width=(int)Math.Round(length);
+			axis=(wall.End.Position-origin)*(1.0/length);
+			normal=new Vector2D(-axis.y,axis.x);
+			var v=hit-origin;
+			aim=hit.IsFinite()? v.x*axis.x+v.y*axis.y : length/2;
+			texture=side.MiddleTexture=="-"?General.Map.Options.DefaultWallTexture:side.MiddleTexture;
+		}
+
+		private static Vector2D Round(Vector2D p)
+		{
+			int digits=General.Map.FormatInterface.VertexDecimals;
+			return new Vector2D(Math.Round(p.x,digits),Math.Round(p.y,digits));
+		}
+
+		internal string Validate(BlockPlan plan)
+		{
+			var cfg=General.Map.Config;
+			var map=General.Map.Map;
+			var format=General.Map.FormatInterface;
+			int splits=plan.EntryWidth==Width?0:2;
+			if(plan.Kind!=BuildKind.Resize && (map.Sectors.Count>format.MaxSectors-plan.Cells.Count ||
+				map.Linedefs.Count>format.MaxLinedefs-(plan.Edges.Count-1+splits) ||
+				map.Sidedefs.Count>format.MaxSidedefs-(plan.Edges.Count+plan.Edges.Count(e=>e.Back>=0)+splits) ||
+				map.Vertices.Count>format.MaxVertices-(plan.Edges.SelectMany(e=>new[]{e.A,e.B}).Distinct().Count()-2+splits)))
+				return "Construction exceeds map format limits.";
+			if(plan.Moving)
+			{
+				bool lift=plan.Kind==BuildKind.Lift;
+				int action=lift?62:12;
+				if(!General.Map.UDMF || !cfg.LinedefActions.ContainsKey(action) ||
+					!string.Equals(cfg.LinedefActions[action].Id,lift?"Plat_DownWaitUpStay":"Door_Raise",StringComparison.OrdinalIgnoreCase))
+					return "Select a ZDoom-compatible UDMF configuration for doors and lifts.";
+				tag=General.Map.Map.GetNewTag();
+				if(tag<=0) return "No free sector tag.";
+			}
+			if(plan.Kind==BuildKind.Stairs && source.CeilHeight-source.FloorHeight<72) return "Stairs require at least 72 units of headroom.";
+			if(source.CeilHeight+Math.Max(0,plan.Rise)>32767 || source.FloorHeight+Math.Min(0,plan.Rise)<-32768)
+				return "Elevation outside the supported height range.";
+			if(plan.Kind==BuildKind.Resize)
+			{
+				foreach(var vertex in new[]{wall.Start,wall.End})
+				{
+					if(vertex.Linedefs.Count!=2) return "Push needs two plain, unbranched corners.";
+					var neighbor=vertex.Linedefs.First(l=>l!=wall);
+					var vec=neighbor.End.Position-neighbor.Start.Position;
+					if(neighbor.Back!=null || neighbor.Action!=0 || Math.Abs(vec.x*axis.x+vec.y*axis.y)>0.001)
+						return "Push needs perpendicular, one-sided return walls.";
+				}
+			}
+			a=origin; b=wall.End.Position;
+			if(plan.EntryWidth!=Width)
+			{
+				if(length-plan.EntryWidth<16) return "Leave at least 8 units on each side or select full width.";
+				double start=Math.Max(8,Math.Min(length-plan.EntryWidth-8,aim-plan.EntryWidth/2.0));
+				a=Round(origin+axis*start); b=Round(origin+axis*(start+plan.EntryWidth));
+				if(Math.Abs((a.x-origin.x)*axis.y-(a.y-origin.y)*axis.x)>0.001 ||
+					Math.Abs((b.x-origin.x)*axis.y-(b.y-origin.y)*axis.x)>0.001)
+					return "This format cannot split at that angle. Choose full width.";
+			}
+			offset=Round(normal*plan.Depth);
+			positions.Clear();
+			foreach(var point in plan.Edges.SelectMany(e=>new[]{e.A,e.B}).Distinct())
+			{
+				var pos=Round(a+(b-a)*((point.X-plan.EntryX)/(double)plan.EntryWidth)+offset*(point.Y/(double)plan.Depth));
+				if(pos.x<cfg.LeftBoundary || pos.x>cfg.RightBoundary || pos.y<cfg.BottomBoundary || pos.y>cfg.TopBoundary)
+					return "The footprint extends outside map boundaries.";
+				positions.Add(point,pos);
+			}
+			var box=new ExtrusionBox(a.x,a.y,b.x,b.y,offset.x,offset.y);
+			ExtrusionBox? wide=null;
+			if(plan.Neck>0)
+			{
+				var left=positions[new Point(0,plan.Neck)];
+				var right=positions[new Point(plan.Width,plan.Neck)];
+				var extension=normal*(plan.Depth-plan.Neck+1);
+				wide=new ExtrusionBox(left.x,left.y,right.x,right.y,extension.x,extension.y);
+			}
+			foreach(var other in General.Map.Map.Linedefs)
+			{
+				if(other==wall) continue;
+				var p=other.Start.Position; var q=other.End.Position;
+				if((wide.HasValue && wide.Value.Blocked(p.x,p.y,q.x,q.y,false,false)) || box.Blocked(p.x,p.y,q.x,q.y,other.Start==wall.Start || other.Start==wall.End,
+					other.End==wall.Start || other.End==wall.End)) return "Existing geometry blocks the footprint. Reduce depth or width.";
+			}
+			return null;
+		}
+
+		private static T Need<T>(T value) where T:class
+		{
+			if(value==null) throw new InvalidOperationException("Map element limit reached.");
+			return value;
+		}
+
+		internal void Apply(BlockPlan plan)
+		{
+			var map=General.Map.Map;
+			if(plan.Kind==BuildKind.Resize)
+			{
+				wall.Start.Move(Round(a+offset)); wall.End.Move(Round(b+offset)); return;
+			}
+			var entrance=wall;
+			if(plan.EntryWidth!=Width)
+			{
+				Need(wall.Split(Need(map.CreateVertex(b))));
+				entrance=Need(wall.Split(Need(map.CreateVertex(a))));
+			}
+			var vertices=new Dictionary<Point,Vertex>();
+			foreach(var item in positions)
+			{
+				var p=item.Key;
+				vertices[p]=p.Y!=0?Need(map.CreateVertex(item.Value)):p.X==plan.EntryX?entrance.Start:entrance.End;
+			}
+			var rooms=new List<Sector>();
+			foreach(var c in plan.Cells)
+			{
+				var room=Need(map.CreateSector());
+				room.FloorHeight=source.FloorHeight+c.Floor;
+				room.CeilHeight=c.Type==CellKind.Door?room.FloorHeight:source.CeilHeight+c.Floor;
+				room.SetFloorTexture(source.FloorTexture); room.SetCeilTexture(source.CeilTexture);
+				room.Brightness=source.Brightness;
+				if(c.Type==CellKind.Lift || c.Type==CellKind.Door) room.Tag=tag;
+				rooms.Add(room);
+			}
+			foreach(var edge in plan.Edges)
+			{
+				bool entry=edge.A.Y==0 && edge.B.Y==0;
+				var line=entry?entrance:Need(map.CreateLinedef(vertices[edge.A],vertices[edge.B]));
+				var front=entry?entrance.Front:Need(map.CreateSidedef(line,true,rooms[edge.Front]));
+				int back=entry?edge.Front:edge.Back;
+				if(back<0)
+				{
+					front.SetTextureMid(texture);
+					if(plan.Cells[edge.Front].Type==CellKind.Lift) SetUse(line,true);
+				}
+				else
+				{
+					var far=Need(map.CreateSidedef(line,false,rooms[back]));
+					front.SetTextureMid("-"); far.SetTextureMid("-");
+					if(front.Sector.FloorHeight<far.Sector.FloorHeight) front.SetTextureLow(texture);
+					if(front.Sector.FloorHeight>far.Sector.FloorHeight) far.SetTextureLow(texture);
+					if(front.Sector.CeilHeight>far.Sector.CeilHeight) front.SetTextureHigh(texture);
+					if(front.Sector.CeilHeight<far.Sector.CeilHeight) far.SetTextureHigh(texture);
+					if(plan.Cells[back].Type==CellKind.Lift)
+					{
+						front.SetTextureLow(texture);
+						SetUse(line,true);
+					}
+					if(plan.Cells[back].Type==CellKind.Door) SetUse(line,false);
+				}
+				line.ApplySidedFlags();
+			}
+		}
+
+		private void SetUse(Linedef line,bool lift)
+		{
+			line.Action=lift?62:12;
+			line.Args[0]=tag; line.Args[1]=16; line.Args[2]=lift?105:150;
+			line.SetFlag("playeruse",true);
+			line.SetFlag("repeatspecial",true);
 		}
 	}
 
