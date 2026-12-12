@@ -60,6 +60,13 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			return u>=-1e-6 && v>=-1e-6 && u+v<=1.000001;
 		}
 
+		public static int SpriteIndex(double yaw,int angle,int frames)
+		{
+			if(frames!=8) return 0;
+			// Camera at yaw zero faces north, looking at south-facing actors head on.
+			return (int)Math.Floor(((270-yaw-angle+22.5)%360+360)%360/45);
+		}
+
 		internal static double UpperBase(double floor,double ceiling,double otherFloor,double otherCeiling)
 		{
 			return Math.Max(Math.Max(floor,Math.Min(ceiling,otherFloor)),otherCeiling);

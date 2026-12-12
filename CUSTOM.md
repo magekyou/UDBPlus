@@ -27,6 +27,10 @@ ISO projects real map coordinates. You can select, edit properties, drag, draw, 
 
 Isolation is visual. Standard shared vertices, sidedefs, snapping, global actions and scripts still operate on the same map. Changing a common boundary can affect an adjoining hidden room. Use a test copy for initial evaluation, especially for overlapping 3D floors or scripted sectors.
 
+### Thing sprites
+
+The ISO cutaway uses loaded Thing sprites with directional frames, mirroring, sprite offsets and scale. In Things Mode (T), click the visible sprite to select, or right-drag to move. Hovered and selected Things show a direction ring. Missing sprites and ceiling view use markers. This is an overlay with back-to-front sprite ordering. Walls do not occlude it. Models, translucent effects and advanced lighting can differ from Visual Mode.
+
 ### Automatic wall textures
 
 In 2D or ISO Sectors Mode, use Draw Settings → Sidedef texture overrides. New ceiling steps use Upper and floor steps use Lower. With those overrides disabled or blank, both use the default wall texture. Deleting a sector fills newly solid walls with the Middle default. Existing textures are kept. This applies to height shortcuts, gradients and confirmed sector properties. Changes share the original undo record. Previously missing faces can be painted with Alt + right-click in ISO.

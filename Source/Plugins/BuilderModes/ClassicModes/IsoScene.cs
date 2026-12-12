@@ -48,6 +48,13 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private Vector2D Pick(Point p,out double height,out bool hit)
 		{
 			target=null;
+			if(!dragging) grab=PointF.Empty;
+			Node actor;
+			if(!dragging && Mode is ThingsMode && PickSprite(p,out actor))
+			{
+				grab=new PointF(p.X-actor.Screen.X,p.Y-actor.Screen.Y);
+				height=actor.Z; hit=true; return actor.XY;
+			}
 			height=dragging?lockedZ:baseZ; hit=false;
 			if(Mode is EditSelectionMode) {height=baseZ;hit=true;return V(camera.Unproject(p.X,p.Y,baseZ));}
 			if(!dragging)
@@ -93,7 +100,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				}
 				if(hit) return result;
 			}
-			return V(camera.Unproject(p.X,p.Y,height));
+			return V(camera.Unproject(p.X-grab.X,p.Y-grab.Y,height));
 		}
 
 		private enum Part { Floor, Ceiling, Upper, Middle, Lower }
@@ -224,7 +231,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					}
 					Panel(0,0,camera.Width,camera.Height,Ink);
 					BuildScene();
-					if(faces.Any(f=>f.Image!=null && !f.Image.IsImageLoaded))
+					if(pendingSprite || faces.Any(f=>f.Image!=null && !f.Image.IsImageLoaded))
 					{
 						if(loadFrames<50) imageTimer.Start();
 					}
@@ -245,7 +252,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 		private void BuildScene()
 		{
-			faces.Clear(); handles.Clear(); shownThings.Clear(); outlines.Clear(); actors.Clear(); batch.Clear();
+			sprites.Clear(); pictured.Clear(); pendingSprite=false; faces.Clear(); handles.Clear(); shownThings.Clear(); outlines.Clear(); actors.Clear(); batch.Clear();
 			var highlighted=Mode.HighlightedObject;
 			var sectors=General.Map.Map.Sectors.Where(Visible).ToList();
 			foreach(var s in sectors)
@@ -305,8 +312,116 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				var sector=sectors.FirstOrDefault(s=>s.BBox.Contains((float)at.x,(float)at.y) && s.Intersect(at));
 				if(sector==null && !objects.Contains(t)) continue;
 				shownThings.Add(t);
-				actors[t]=Make(at,(sector==null?baseZ:Sector.GetFloorPlane(sector).GetZ(at))+t.Position.z);
+				AddActor(t,sector,at);
 			}
+		}
+
+				private sealed class Billboard
+		{
+			internal Thing Thing;
+			internal Node Origin;
+			internal ImageData Image;
+			internal RectangleF Bounds;
+			internal bool Mirror,Flip;
+			internal int Color;
+			internal List<RectangleF> Mask;
+		}
+
+		private readonly List<Billboard> sprites=new List<Billboard>();
+		private readonly HashSet<Thing> pictured=new HashSet<Thing>();
+		private readonly Dictionary<ImageData,List<RectangleF>> masks=new Dictionary<ImageData,List<RectangleF>>();
+		private bool pendingSprite;
+		private PointF grab;
+
+		// The classic overlay draws opaque triangles. Cache the visible runs instead
+		// of drawing a rectangular background over the room around each sprite.
+		private List<RectangleF> Mask(ImageData image)
+		{
+			List<RectangleF> mask;
+			if(masks.TryGetValue(image,out mask)) return mask;
+			mask=new List<RectangleF>();
+			int w=image.GetAlphaTestWidth(),h=image.GetAlphaTestHeight();
+			if(w<=0 || h<=0) return mask;
+			for(int y=0;y<h;y++)
+			{
+				int x=0;
+				while(x<w)
+				{
+					while(x<w && !image.AlphaTestPixel(x,y)) x++;
+					int left=x;
+					while(x<w && image.AlphaTestPixel(x,y)) x++;
+					if(x>left) mask.Add(RectangleF.FromLTRB((float)left/w,(float)y/h,(float)x/w,(float)(y+1)/h));
+				}
+			}
+			masks[image]=mask;
+			return mask;
+		}
+
+		private void AddActor(Thing t,Sector sector,Vector2D at)
+		{
+			var info=General.Map.Data.GetThingInfo(t.Type);
+			double z=(sector==null?baseZ:Sector.GetFloorPlane(sector).GetZ(at))+t.Position.z;
+			if(info.AbsoluteZ) z=t.Position.z;
+			else if(info.Hangs && sector!=null) z=Sector.GetCeilingPlane(sector).GetZ(at)-info.Height-t.Position.z;
+			var origin=actors[t]=Make(at,z);
+			if(roofs || info.SpriteFrame==null || info.SpriteFrame.Length==0) return;
+			var frame=info.SpriteFrame[IsoCamera.SpriteIndex(camera.Yaw,t.AngleDoom,info.SpriteFrame.Length)];
+			if(string.IsNullOrEmpty(frame.Sprite)) return;
+			var image=General.Map.Data.GetSpriteImage(frame.Sprite);
+			if(image==null || image.LoadFailed) return;
+			if(!image.IsImageLoaded) { pendingSprite=true; return; }
+			double sx=camera.Zoom*info.SpriteScale.Width*t.ScaleX,sy=camera.Zoom*info.SpriteScale.Height*t.ScaleY;
+			double w=Math.Abs(sx)*image.ScaledWidth,h=Math.Abs(sy)*image.ScaledHeight;
+			if(w<1 || h<1) return;
+			double ox=image.OffsetX==int.MinValue?w/2:image.OffsetX*image.Scale.x*Math.Abs(sx);
+			double oy=image.OffsetY==int.MinValue?h:image.OffsetY*image.Scale.y*Math.Abs(sy);
+			var rect=new RectangleF((float)(origin.Screen.X-ox),(float)(origin.Screen.Y-oy),(float)w,(float)h);
+			if(!rect.IntersectsWith(new RectangleF(0,0,camera.Width,camera.Height))) return;
+			var mask=Mask(image);
+			if(mask.Count==0) return;
+			int light=info.Bright || sector==null?255:Math.Max(64,Math.Min(255,sector.Brightness+32));
+			sprites.Add(new Billboard {Thing=t,Origin=origin,Image=image,Bounds=rect,Mask=mask,
+				Mirror=frame.Mirror^(sx<0),Flip=sy<0,Color=RGB(light,light,light).ToInt()});
+			pictured.Add(t);
+		}
+
+		private static Node Corner(Billboard b,float u,float v)
+		{
+			return new Node {U=u,V=v,Screen=new PointF(b.Bounds.Left+(b.Mirror?1-u:u)*b.Bounds.Width,
+				b.Bounds.Top+(b.Flip?1-v:v)*b.Bounds.Height)};
+		}
+
+		private void DrawSprites()
+		{
+			Flush();
+			sprites.Sort((a,b)=>b.Origin.Depth.CompareTo(a.Origin.Depth));
+			ImageData image=null;
+			foreach(var sprite in sprites)
+			{
+				if(image!=sprite.Image || batch.Count>=60000) {Flush(image);image=sprite.Image;}
+				int color=sprite.Color;
+				foreach(var r in sprite.Mask)
+				{
+					var a=Corner(sprite,r.Left,r.Top);var b=Corner(sprite,r.Right,r.Top);
+					var c=Corner(sprite,r.Right,r.Bottom);var d=Corner(sprite,r.Left,r.Bottom);
+					Emit(a,color);Emit(b,color);Emit(c,color);Emit(a,color);Emit(c,color);Emit(d,color);
+				}
+			}
+			Flush(image);
+		}
+
+		private bool PickSprite(Point p,out Node origin)
+		{
+			for(int i=sprites.Count-1;i>=0;i--)
+			{
+				var b=sprites[i]; var r=b.Bounds;
+				if(b.Thing.IsDisposed || !r.Contains(p.X,p.Y)) continue;
+				float u=(p.X-r.Left)/r.Width,v=(p.Y-r.Top)/r.Height;
+				if(!b.Mask.Any(run=>run.Contains(b.Mirror?1-u:u,b.Flip?1-v:v))) continue;
+				origin=b.Origin;
+				return true;
+			}
+			origin=new Node(); return false;
 		}
 
 		private void DrawScene()
@@ -352,9 +467,11 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					Stroke(camera.Project(mid.x,mid.y,z),camera.Project(tip.x,tip.y,z),1.5f,color);
 				}
 			}
+			DrawSprites();
 			foreach(var pair in actors)
 			{
 				var t=pair.Key; var n=pair.Value;
+				if(pictured.Contains(t) && t!=highlight && !t.Selected) continue;
 				var color=t==highlight?Gold:t.Selected?Mint:t.Type==1?White:Coral;
 				double r=Math.Max(4/camera.Zoom,Math.Min(96,t.Size));
 				var prev=camera.Project(n.XY.x+r,n.XY.y,n.Z);

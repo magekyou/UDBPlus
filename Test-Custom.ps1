@@ -108,3 +108,13 @@ if($camera::Check() -ne 800){throw 'Camera projection suite did not finish'}
 '800 orbit, pan, zoom and picking checks passed'
 if($camera::CheckInset() -ne 72){throw 'Inset checks failed'}
 '72 upper wall and opening hit checks passed'
+foreach($yaw in 0,45,90,135,180,225,270,315){
+ foreach($i in 0..7){
+  $facing=(270-$yaw-45*$i+720)%360
+  foreach($offset in -22,0,22){
+   if($camera::SpriteIndex(($yaw+$offset),$facing,8) -ne $i){throw "Wrong sprite angle at $yaw / $facing"}
+  }
+  if($camera::SpriteIndex($yaw,$facing,1) -ne 0){throw 'Single sprite rotated'}
+ }
+}
+'256 sprite angle checks passed'
