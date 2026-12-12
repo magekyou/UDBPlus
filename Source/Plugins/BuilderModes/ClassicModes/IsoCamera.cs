@@ -60,17 +60,6 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			return u>=-1e-6 && v>=-1e-6 && u+v<=1.000001;
 		}
 
-		public static bool GuideHit(double ax,double ay,double bx,double by,double dx,double dy,out double t,out double distance)
-		{
-			double cross=(bx-ax)*dy-(by-ay)*dx;
-			t=distance=0;
-			if(Math.Abs(cross)<1e-8) return false;
-			t=(ay*dx-ax*dy)/cross;
-			if(t<0 || t>1) return false;
-			distance=(ax+(bx-ax)*t)*dx+(ay+(by-ay)*t)*dy;
-			return distance>=0;
-		}
-
 		public static int SpriteIndex(double yaw,int angle,int frames)
 		{
 			if(frames!=8) return 0;
