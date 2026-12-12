@@ -440,13 +440,16 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			var focus=camera.Unproject(camera.Width/2,camera.Height/2,gridZ);
 			double reach=(camera.Width+camera.Height)*2/camera.Zoom;
 			var grid=RGB(26,38,52);
-			// Background reference grid on the lowest work plane.
-			double start=Math.Floor((focus.X-reach)/step)*step;
-			for(double x=start;x<focus.X+reach;x+=step)
-				Stroke(camera.Project(x,focus.Y-reach,gridZ),camera.Project(x,focus.Y+reach,gridZ),1,grid);
-			start=Math.Floor((focus.Y-reach)/step)*step;
-			for(double y=start;y<focus.Y+reach;y+=step)
-				Stroke(camera.Project(focus.X-reach,y,gridZ),camera.Project(focus.X+reach,y,gridZ),1,grid);
+			if(!BuilderPlug.Me.WorkFloor.HasValue || CellsActive || (General.Map.Grid.GridRotate==0 && General.Map.Grid.GridOriginX==0 && General.Map.Grid.GridOriginY==0))
+			{
+				// Suppress the old grid when it would compete with a shifted or rotated plane.
+				double start=Math.Floor((focus.X-reach)/step)*step;
+				for(double x=start;x<focus.X+reach;x+=step)
+					Stroke(camera.Project(x,focus.Y-reach,gridZ),camera.Project(x,focus.Y+reach,gridZ),1,grid);
+				start=Math.Floor((focus.Y-reach)/step)*step;
+				for(double y=start;y<focus.Y+reach;y+=step)
+					Stroke(camera.Project(focus.X-reach,y,gridZ),camera.Project(focus.X+reach,y,gridZ),1,grid);
+			}
 			faces.Sort((a,b)=>b.Depth.CompareTo(a.Depth));
 			Flush();
 			ImageData current=null;
@@ -454,7 +457,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			{
 				if(current!=f.Image) { Flush(current); current=f.Image; }
 				Emit(f.A,f.Color); Emit(f.B,f.Color); Emit(f.C,f.Color);
-				if(!f.Wall && (CellsActive || Mode is DrawGeometryMode || Mode is VerticesMode || Mode is DragGeometryMode))
+				if(!f.Wall && (CellsActive || (!BuilderPlug.Me.WorkFloor.HasValue && (Mode is DrawGeometryMode || Mode is VerticesMode || Mode is DragGeometryMode))))
 				{
 					Flush(current); FloorGrid(f,step); Flush();
 				}
@@ -475,6 +478,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					Stroke(camera.Project(mid.x,mid.y,z),camera.Project(tip.x,tip.y,z),1.5f,color);
 				}
 			}
+			DrawWorkPlane();
 			DrawSprites();
 			foreach(var pair in actors)
 			{

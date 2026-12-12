@@ -118,3 +118,16 @@ foreach($yaw in 0,45,90,135,180,225,270,315){
  }
 }
 '256 sprite angle checks passed'
+foreach($angle in 0..71){
+ $r=$angle*[Math]::PI/36
+ $dx=[Math]::Cos($r); $dy=[Math]::Sin($r)
+ foreach($depth in 0.5,8,64,1024){
+  $t=0.0; $d=0.0
+  $ax=$depth*$dx+16*$dy; $ay=$depth*$dy-16*$dx
+  $bx=$depth*$dx-48*$dy; $by=$depth*$dy+48*$dx
+  if(!$camera::GuideHit($ax,$ay,$bx,$by,$dx,$dy,[ref]$t,[ref]$d) -or [Math]::Abs($t-0.25) -gt 1e-6 -or [Math]::Abs($d-$depth) -gt 1e-6){throw 'Working plane edge failed'}
+  if($camera::GuideHit($ax,$ay,$bx,$by,(-$dx),(-$dy),[ref]$t,[ref]$d)){throw 'Guide hit behind cursor'}
+  if($camera::GuideHit($ax,$ay,$bx,$by,(-$dy),$dx,[ref]$t,[ref]$d)){throw 'Parallel guide hit'}
+ }
+}
+'864 working plane intersection checks passed'

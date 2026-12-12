@@ -253,6 +253,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			double z; bool hit;
 			var native=NativePoint(e.Location,out z,out hit);
+			if(BuilderPlug.Me.WorkFloor.HasValue && !dragging && !CellsActive) RequestFrame();
 			return new MouseEventArgs(e.Button,e.Clicks,native.X,native.Y,e.Delta);
 		}
 

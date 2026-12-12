@@ -151,6 +151,145 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			return choices.OrderBy(s=>Math.Abs((roofs?Sector.GetCeilingPlane(s):Sector.GetFloorPlane(s)).GetZ(at)-z)).First();
 		}
 
+		// A sparse overlay stays visible across textured surfaces. Clip each line
+		// before generating dashes so cost depends on the viewport, not map size.
+		private static readonly CodeImp.DoomBuilder.Rendering.PixelColor PlaneInk=RGB(86,221,244);
+		private string planeReadout;
+
+		private void GuideLine(PointF p,PointF q,bool strong)
+		{
+			double len=Math.Sqrt((q.X-p.X)*(q.X-p.X)+(q.Y-p.Y)*(q.Y-p.Y));
+			if(len<0.0001) return;
+			double x=(q.X-p.X)/len,y=(q.Y-p.Y)/len;
+			double lo=double.NegativeInfinity,hi=double.PositiveInfinity;
+			if(!ClipGuide(p.X,x,0,camera.Width,ref lo,ref hi) ||
+			   !ClipGuide(p.Y,y,36,camera.Height-30,ref lo,ref hi)) return;
+			double pitch=strong?23:21;
+			for(double d=lo;d<hi;d+=pitch)
+			{
+				double end=Math.Min(hi,d+(strong?17:5));
+				var a=new PointF((float)(p.X+d*x),(float)(p.Y+d*y));
+				var b=new PointF((float)(p.X+end*x),(float)(p.Y+end*y));
+				if(strong) Stroke(a,b,3.6f,Ink);
+				Stroke(a,b,strong?1.9f:1.1f,strong?PlaneInk:RGB(64,156,183));
+			}
+		}
+
+		private static bool ClipGuide(double pos,double dir,double min,double max,ref double lo,ref double hi)
+		{
+			if(Math.Abs(dir)<1e-8) return pos>=min && pos<=max;
+			double a=(min-pos)/dir,b=(max-pos)/dir;
+			lo=Math.Max(lo,Math.Min(a,b));hi=Math.Min(hi,Math.Max(a,b));
+			return lo<hi;
+		}
+
+		private void PlaneGrid(Vector2D origin,Vector2D focus,Vector2D normal,Vector2D along,double step,int z)
+		{
+			var center=V(camera.Unproject(camera.Width/2,camera.Height/2,z));
+			double offset=Vector2D.DotProduct(center-origin,normal);
+			double radius=0;
+			foreach(int x in new[]{0,camera.Width}) foreach(int y in new[]{0,camera.Height})
+				radius=Math.Max(radius,Math.Abs(Vector2D.DotProduct(V(camera.Unproject(x,y,z))-center,normal)));
+			double scale=camera.Zoom*Math.Sin(camera.Tilt*Math.PI/180);
+			while(step*scale<56) step*=2;
+			double start=Math.Ceiling((offset-radius)/step)*step;
+			double cursor=Vector2D.DotProduct(focus-origin,normal);
+			for(double v=start;v<=offset+radius;v+=step)
+			{
+				if(Math.Abs(v-cursor)*scale<8) continue;
+				var a=center+normal*(v-offset);var b=a+along*(256/camera.Zoom);
+				GuideLine(camera.Project(a.x,a.y,z),camera.Project(b.x,b.y,z),false);
+			}
+			var tip=focus+along*(256/camera.Zoom);
+			GuideLine(camera.Project(focus.x,focus.y,z),camera.Project(tip.x,tip.y,z),true);
+		}
+
+		// Intersect the actual wall triangles with the drawing elevation, including slopes.
+		private void TraceWall(Surface f,int z)
+		{
+			double low=Math.Min(f.A.Z,Math.Min(f.B.Z,f.C.Z)),high=Math.Max(f.A.Z,Math.Max(f.B.Z,f.C.Z));
+			if(z<low || z>high || high-low<0.0001) return;
+			PointF a=PointF.Empty,b=PointF.Empty;int count=0;
+			Slice(f.A,f.B,z,ref a,ref b,ref count);
+			Slice(f.B,f.C,z,ref a,ref b,ref count);
+			Slice(f.C,f.A,z,ref a,ref b,ref count);
+			if(count<2) return;
+			Stroke(a,b,4,Ink);Stroke(a,b,2.2f,Mint);
+		}
+
+		private static void Slice(Node a,Node b,int z,ref PointF first,ref PointF last,ref int count)
+		{
+			if(a.Z==b.Z || z<Math.Min(a.Z,b.Z) || z>Math.Max(a.Z,b.Z)) return;
+			double t=(z-a.Z)/(b.Z-a.Z);
+			var p=new PointF((float)(a.Screen.X+t*(b.Screen.X-a.Screen.X)),(float)(a.Screen.Y+t*(b.Screen.Y-a.Screen.Y)));
+			if(count==0) {first=p; count=1;}
+			else if(p!=first) {last=p;count=2;}
+		}
+
+		private void DrawWorkPlane()
+		{
+			planeReadout=null;
+			var plugin=BuilderPlug.Me;
+			if(!plugin.WorkFloor.HasValue || CellsActive || camera.Height<180) return;
+			int z=plugin.WorkFloor.Value;
+			var g=General.Map.Grid;
+			var origin=new Vector2D(g.GridOriginX,g.GridOriginY);
+			var u=new Vector2D(1,0).GetRotated(g.GridRotate);
+			var v=new Vector2D(-u.y,u.x);
+			var focus=plugin.FloorAnchor;
+			if(mouse.X>0 && mouse.X<camera.Width-78 && mouse.Y>36 && mouse.Y<camera.Height-30)
+			{
+				focus=V(camera.Unproject(mouse.X,mouse.Y,z));
+				if(General.Interface.SnapToGrid) focus=g.SnappedToGrid(focus);
+			}
+			double step=Math.Max(0.125,g.GridSizeF);
+			PlaneGrid(origin,focus,u,v,step,z);
+			PlaneGrid(origin,focus,v,u,step,z);
+			foreach(var face in faces) if(face.Wall) TraceWall(face,z);
+			var cursor=camera.Project(focus.x,focus.y,z);
+			Dot(cursor,5,Ink);Dot(cursor,3,PlaneInk);
+
+			double nearest=double.MaxValue;
+			foreach(var dir in new[]{u,v,u*(-1),v*(-1)})
+			{
+				double distance=double.MaxValue,floor=0;
+				foreach(var edge in outlines)
+				{
+					var a=edge.Item1;var b=edge.Item2;
+					var start=a.XY-focus;var end=b.XY-focus;
+					double t,d;
+					if(!IsoCamera.GuideHit(start.x,start.y,end.x,end.y,dir.x,dir.y,out t,out d) || d>=distance) continue;
+					var xy=focus+dir*d;
+					var side=edge.Item3;
+					var sd=a.XY==side.Start.Position?side.Front:side.Back;
+					if(sd==null || sd.IsDisposed) continue;
+					// On a shared edge, compare against the room the ray is entering.
+					if(sd.Other!=null && Visible(sd.Other.Sector) &&
+						(end.x-start.x)*dir.y-(end.y-start.y)*dir.x>0) continue;
+					distance=d;
+					floor=Sector.GetFloorPlane(sd.Sector).GetZ(xy);
+				}
+				if(distance==double.MaxValue) continue;
+				var hit=focus+dir*distance;
+				var p=camera.Project(hit.x,hit.y,z);var foot=camera.Project(hit.x,hit.y,floor);
+				if(p.X<0 || p.X>camera.Width || p.Y<36 || p.Y>camera.Height-30) continue;
+				double delta=z-floor;
+				bool level=Math.Abs(delta)<0.01;
+				var color=level?Mint:Gold;
+				if(!level)
+				{
+					Stroke(p,foot,3,Ink);Stroke(p,foot,1.5f,Gold);
+					Dot(foot,4,Ink);Dot(foot,2,Gold);
+				}
+				Dot(p,5,Ink);Dot(p,3,color);
+				if(distance>=nearest) continue;
+				nearest=distance;
+				planeReadout="Z "+z+"    /    Nearest edge floor "+Math.Round(floor,1)+"    /    "+
+					(level?"Level":Math.Abs(delta).ToString("0.#")+(delta>0?" above":" below"));
+			}
+			Flush();
+		}
+
 		private void DrawFloorGuide()
 		{
 			var plugin=BuilderPlug.Me;
@@ -174,10 +313,15 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			Stroke(new PointF(x-10,mark),new PointF(x+10,mark),3,Mint);
 			Panel(38,mark-11,88,23,Ink);
 			Text(82,mark-9,"Z "+z.ToString("+0;-0;0"),Mint);
+			if(planeReadout!=null && camera.Width>655)
+			{
+				Panel(camera.Width/2-173,38,346,25,Ink);
+				Text(camera.Width/2,41,planeReadout,PlaneInk);
+			}
 			if(!CellsActive && p.X>38 && p.X<camera.Width-38 && p.Y>46 && p.Y<camera.Height-46)
 			{
-				Stroke(new PointF(p.X-26,p.Y),new PointF(p.X+26,p.Y),4,Ink);
-				Stroke(new PointF(p.X-26,p.Y),new PointF(p.X+26,p.Y),2,Mint);
+				Stroke(new PointF(p.X-12,p.Y),new PointF(p.X+12,p.Y),4,Ink);
+				Stroke(new PointF(p.X-12,p.Y),new PointF(p.X+12,p.Y),2,Mint);
 				Dot(p,3,Mint);
 			}
 			Flush();
