@@ -512,6 +512,7 @@
     <Compile Include="VisualModes\BaseVisualGeometrySector.cs" />
     <Compile Include="VisualModes\BaseVisualGeometrySidedef.cs" />
     <Compile Include="VisualModes\BaseVisualMode.cs" />
+    <Compile Include="VisualModes\ExtrudeWall.cs" />
     <Compile Include="VisualModes\BaseVisualSector.cs" />
     <Compile Include="VisualModes\BaseVisualSlope.cs" />
     <Compile Include="VisualModes\BaseVisualThing.cs" />

@@ -44,7 +44,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			  ButtonGroup = "001_visual",
 			  UseByDefault = true)]
 
-	public class BaseVisualMode : VisualMode
+	public partial class BaseVisualMode : VisualMode
 	{
 		#region ================== Constants
 		// Object picking
