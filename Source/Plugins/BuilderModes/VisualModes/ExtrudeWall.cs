@@ -27,15 +27,17 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			var a = line.Start.Position;
 			var b = line.End.Position;
 			var v = b - a;
-			if(v.GetLength() < 32 || (v.x != 0 && v.y != 0))
+			if(v.GetLength() < 32)
 			{
-				General.Interface.DisplayStatus(StatusType.Warning, "Use a horizontal or vertical wall at least 32 units wide.");
+				General.Interface.DisplayStatus(StatusType.Warning, "Use a wall at least 32 units wide.");
 				return;
 			}
 
 			// The front sector is to the right of the directed linedef.
 			int depth = Math.Max(32, General.Map.Grid.GridSize * 4);
-			var delta = new Vector2D(-Math.Sign(v.y) * depth, Math.Sign(v.x) * depth);
+			int digits = General.Map.FormatInterface.VertexDecimals;
+			double scale = depth / v.GetLength();
+			var delta = new Vector2D(Math.Round(-v.y * scale, digits), Math.Round(v.x * scale, digits));
 			var cfg = General.Map.Config;
 			var points = new List<DrawnVertex>();
 			foreach(var p in new[] { a, a + delta, b + delta, b })
@@ -48,7 +50,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				points.Add(new DrawnVertex { pos = p, stitch = true, stitchline = true });
 			}
 
-			var box = new ExtrusionBox(a.x, a.y, b.x + delta.x, b.y + delta.y);
+			var box = new ExtrusionBox(a.x, a.y, b.x, b.y, delta.x, delta.y);
 			foreach(var other in map.Linedefs)
 			{
 				if(other == line) continue;
@@ -95,11 +97,13 @@ namespace CodeImp.DoomBuilder.BuilderModes
 	// Clip a segment against the closed footprint. Only the two shared corners may touch.
 	internal struct ExtrusionBox
 	{
-		private readonly double left, right, bottom, top;
-		public ExtrusionBox(double x, double y, double u, double v)
+		private readonly double ax, ay, vx, vy, dx, dy, area;
+		public ExtrusionBox(double x, double y, double u, double v, double offsetX, double offsetY)
 		{
-			left = Math.Min(x,u); right = Math.Max(x,u);
-			bottom = Math.Min(y,v); top = Math.Max(y,v);
+			ax = x; ay = y; vx = u-x; vy = v-y;
+			dx = offsetX; dy = offsetY;
+			area = vx*dy - vy*dx;
+			if(area <= 0) throw new ArgumentException("Expected outward extrusion");
 		}
 
 		private static bool Clip(double p, double d, double min, double max, ref double enter, ref double exit)
@@ -114,7 +118,12 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		public bool Blocked(double x, double y, double u, double v, bool sharedStart, bool sharedEnd)
 		{
 			double enter = 0, exit = 1;
-			if(!Clip(x,u-x,left,right,ref enter,ref exit) || !Clip(y,v-y,bottom,top,ref enter,ref exit)) return false;
+			// Express both endpoints in the wall/offset basis. Rounded offsets can skew the footprint.
+			double s = (x-ax)*dy - (y-ay)*dx;
+			double t = vx*(y-ay) - vy*(x-ax);
+			double endS = (u-ax)*dy - (v-ay)*dx;
+			double endT = vx*(v-ay) - vy*(u-ax);
+			if(!Clip(s,endS-s,0,area,ref enter,ref exit) || !Clip(t,endT-t,0,area,ref enter,ref exit)) return false;
 			return !(sharedStart && exit == 0 || sharedEnd && enter == 1);
 		}
 	}
