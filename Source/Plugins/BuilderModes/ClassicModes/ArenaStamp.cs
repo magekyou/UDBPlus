@@ -30,6 +30,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					if(sector==null) throw new InvalidOperationException("No sector slots.");
 					sector.FloorHeight=General.Settings.DefaultFloorHeight;
 					sector.CeilHeight=General.Settings.DefaultCeilingHeight;
+					BuilderPlug.Me.SetDrawingHeight(sector);
 					sector.Brightness=General.Settings.DefaultBrightness;
 					sector.SetFloorTexture(General.Settings.DefaultFloorTexture);
 					sector.SetCeilTexture(General.Settings.DefaultCeilingTexture);

@@ -18,6 +18,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows.Forms;
 using CodeImp.DoomBuilder.Map;
 using CodeImp.DoomBuilder.Rendering;
@@ -419,6 +420,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 				// Make undo for the dragging
 				General.Map.UndoRedo.CreateUndo(undodescription);
+				var repair=new BoundaryRepair(selectedverts.Where(v=>!v.IsDisposed).SelectMany(v=>v.Linedefs));
 
 				// Move selected geometry to final position
 				MoveGeometryRelative(mousemappos - dragstartmappos, snaptogrid, snaptogridincrement, snaptonearest, snaptocardinaldirection);
@@ -557,6 +559,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					}
 				}
 
+				repair.Finish();
 				// Update cached values
 				General.Map.Map.Update();
 

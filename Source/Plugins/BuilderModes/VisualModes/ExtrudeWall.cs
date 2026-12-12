@@ -277,6 +277,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				var room=Need(map.CreateSector());
 				room.FloorHeight=source.FloorHeight+c.Floor;
 				room.CeilHeight=c.Type==CellKind.Door?room.FloorHeight:plan.Kind==BuildKind.Balcony?source.CeilHeight:source.CeilHeight+c.Floor;
+				if(plan.Kind==BuildKind.Room || plan.Kind==BuildKind.Chain || plan.Kind==BuildKind.Hub)
+					BuilderPlug.Me.SetDrawingHeight(room);
 				room.SetFloorTexture(source.FloorTexture); room.SetCeilTexture(source.CeilTexture);
 				room.Brightness=source.Brightness;
 				if(c.Type==CellKind.Lift || c.Type==CellKind.Door) room.Tag=tag;

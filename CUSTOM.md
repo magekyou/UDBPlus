@@ -27,6 +27,12 @@ ISO projects real map coordinates. You can select, edit properties, drag, draw, 
 
 Isolation is visual. Standard shared vertices, sidedefs, snapping, global actions and scripts still operate on the same map. Changing a common boundary can affect an adjoining hidden room. Use a test copy for initial evaluation, especially for overlapping 3D floors or scripted sectors.
 
+### Drawing floor
+
+Left-click a sector, linedef or vertex in a standard 2D tool or in ISO. The toolbar shows the sampled floor height in map units. Click the Z button to return to automatic heights. The height stays set until the next pick, reset or map close. Shared points in ISO use the nearest visible elevation. In plan view, click inside the desired sector if a shared point is ambiguous.
+
+ISO shows a short mint tick at the pick and a slim map elevation scale on the left. White marks zero. Mint marks the active drawing plane. Standard line, rectangle, ellipse, curve and grid drawing use this plane for new rooms, along with arena stamps and plain room, chain and hub extensions. The usual room height is preserved unless a ceiling override fits above the picked floor. Special constructions such as stairs and lifts keep their source-relative elevations. CELLS cuts and edits existing geometry at its own height.
+
 ### CELLS
 
 In ISO, click CELLS on the right to switch to the grid tool. The active UDB grid spacing and origin define each square. Changing grid size clears the pending selection. Work inside flat, visible sectors with an unrotated grid. Select complete squares. If a wall crosses a square, reduce the grid size.
@@ -51,7 +57,7 @@ The ISO cutaway uses loaded Thing sprites with directional frames, mirroring, sp
 
 ### Automatic wall textures
 
-In 2D or ISO Sectors Mode, use Draw Settings → Sidedef texture overrides. New ceiling steps use Upper and floor steps use Lower. With those overrides disabled or blank, both use the default wall texture. Deleting a sector fills newly solid walls with the Middle default. Existing textures are kept. This applies to height shortcuts, gradients and confirmed sector properties. Changes share the original undo record. Previously missing faces can be painted with Alt + right-click in ISO.
+In 2D or ISO Sectors Mode, use Draw Settings → Sidedef texture overrides. New ceiling steps use Upper and floor steps use Lower. With those overrides disabled or blank, both use the default wall texture. Deleting a sector fills newly solid walls with the Middle default. Dragging and transforming geometry also check the moved and stitched boundaries for missing required textures. Existing textures are kept. This applies to height shortcuts, gradients and confirmed sector properties. Changes share the original undo record. Previously missing faces can be painted with Alt + right-click in ISO.
 
 ### Staging and validation
 

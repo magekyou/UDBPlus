@@ -1919,6 +1919,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				General.Map.Map.SnapAllToAccuracy(General.Map.UDMF && usepreciseposition);
 
 				// Stitch geometry
+				var repair=new BoundaryRepair(selectedlines);
 				General.Map.Map.StitchGeometry(General.Settings.MergeGeometryMode);
 
 				// Snap to map format accuracy
@@ -1943,6 +1944,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					AdjustSectorsHeight(draggedsectors, heightadjustmode, oldoutsidefloorheight, oldoutsideceilingheight);
 				}
 				
+				repair.Finish();
 				// Update cached values
 				General.Map.Data.UpdateUsedTextures();
 				General.Map.Map.Update();

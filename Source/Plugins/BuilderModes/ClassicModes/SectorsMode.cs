@@ -1031,6 +1031,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		// Selection
 		protected override void OnSelectBegin()
 		{
+			BuilderPlug.Me.PickFloor(highlighted,mousemappos);
 			// Item highlighted?
 			if((highlighted != null) && !highlighted.IsDisposed)
 			{

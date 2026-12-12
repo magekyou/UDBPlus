@@ -263,7 +263,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					// Map is changed
 					General.Map.IsChanged = true;
 				}
-				else if (Tools.DrawLines(verts, true, BuilderPlug.Me.AutoAlignTextureOffsetsOnCreate)) //mxd
+				else if (BuilderPlug.Me.DrawAtFloor(verts, true, BuilderPlug.Me.AutoAlignTextureOffsetsOnCreate)) //mxd
 				{
 					// Snap to map format accuracy
 					General.Map.Map.SnapAllToAccuracy();

@@ -48,6 +48,11 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private Vector2D Pick(Point p,out double height,out bool hit)
 		{
 			target=null;
+			if(Mode is DrawGeometryMode && BuilderPlug.Me.WorkFloor.HasValue)
+			{
+				height=BuilderPlug.Me.WorkFloor.Value; hit=true;
+				return V(camera.Unproject(p.X,p.Y,height));
+			}
 			if(!dragging) grab=PointF.Empty;
 			Node actor;
 			if(!dragging && Mode is ThingsMode && PickSprite(p,out actor))
@@ -86,7 +91,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 						double ex=p.X-a.Screen.X-t*dx,ey=p.Y-a.Screen.Y-t*dy;
 						double dist=ex*ex+ey*ey;
 						if(dist>=limit) continue;
-						limit=dist;hit=true;result=a.XY+(b.XY-a.XY)*t;height=a.Z+(b.Z-a.Z)*t;
+						target=null;limit=dist;hit=true;result=a.XY+(b.XY-a.XY)*t;height=a.Z+(b.Z-a.Z)*t;
 					}
 				}
 				double radius=81;
@@ -96,7 +101,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				{
 					double dx=n.Screen.X-p.X,dy=n.Screen.Y-p.Y,dist=dx*dx+dy*dy;
 					if(dist>=radius) continue;
-					radius=dist; result=n.XY; height=n.Z; hit=true;
+					target=null;radius=dist; result=n.XY; height=n.Z; hit=true;
 				}
 				if(hit) return result;
 			}
@@ -239,6 +244,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					DrawScene();
 					DrawCells();
 					DrawControls();
+					DrawFloorGuide();
 				}
 				finally {renderer.Finish();}
 			}
@@ -294,10 +300,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					var other=side.Other.Sector;
 					var low=Sector.GetFloorPlane(other); var high=Sector.GetCeilingPlane(other);
 					double la=Math.Min(za,low.GetZ(a.XY)),lb=Math.Min(zb,low.GetZ(b.XY));
-					Wall(side,Part.Lower,a,b,la,lb,shade);
+					if(!other.HasSkyFloor) Wall(side,Part.Lower,a,b,la,lb,shade);
 					var ua=Make(a.XY,IsoCamera.UpperBase(a.Z,za,la,high.GetZ(a.XY)));
 					var ub=Make(b.XY,IsoCamera.UpperBase(b.Z,zb,lb,high.GetZ(b.XY)));
-					Wall(side,Part.Upper,ua,ub,za,zb,shade);
+					if(!other.HasSkyCeiling) Wall(side,Part.Upper,ua,ub,za,zb,shade);
 				}
 			}
 			foreach(var l in extra.Where(l=>!l.IsDisposed && l.Front==null && l.Back==null))
@@ -430,16 +436,17 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			var highlight=Mode.HighlightedObject;
 			double step=Math.Max(0.125,General.Map.Grid.GridSizeF);
 			while(step*camera.Zoom<(CellsActive?3:15)) step*=2;
-			var focus=camera.Unproject(camera.Width/2,camera.Height/2,baseZ);
+			double gridZ=BuilderPlug.Me.WorkFloor??baseZ;
+			var focus=camera.Unproject(camera.Width/2,camera.Height/2,gridZ);
 			double reach=(camera.Width+camera.Height)*2/camera.Zoom;
 			var grid=RGB(26,38,52);
 			// Background reference grid on the lowest work plane.
 			double start=Math.Floor((focus.X-reach)/step)*step;
 			for(double x=start;x<focus.X+reach;x+=step)
-				Stroke(camera.Project(x,focus.Y-reach,baseZ),camera.Project(x,focus.Y+reach,baseZ),1,grid);
+				Stroke(camera.Project(x,focus.Y-reach,gridZ),camera.Project(x,focus.Y+reach,gridZ),1,grid);
 			start=Math.Floor((focus.Y-reach)/step)*step;
 			for(double y=start;y<focus.Y+reach;y+=step)
-				Stroke(camera.Project(focus.X-reach,y,baseZ),camera.Project(focus.X+reach,y,baseZ),1,grid);
+				Stroke(camera.Project(focus.X-reach,y,gridZ),camera.Project(focus.X+reach,y,gridZ),1,grid);
 			faces.Sort((a,b)=>b.Depth.CompareTo(a.Depth));
 			Flush();
 			ImageData current=null;
@@ -522,7 +529,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				foreach(var path in paths)
 				{
 					var floor=path.Length==0?null:General.Map.Map.GetSectorByCoordinates(path[0]);
-					double workZ=Visible(floor)?floor.FloorHeight:baseZ;
+					double workZ=BuilderPlug.Me.WorkFloor??(Visible(floor)?floor.FloorHeight:baseZ);
 					for(int i=0;i<path.Length;i++)
 					{
 						var p=camera.Project(path[i].x,path[i].y,workZ);

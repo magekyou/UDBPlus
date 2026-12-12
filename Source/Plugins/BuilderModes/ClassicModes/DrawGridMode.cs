@@ -107,7 +107,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				List<Sector> newsectors = new List<Sector>();
 				foreach(DrawnVertex[] shape in gridpoints) 
 				{
-					if(Tools.DrawLines(shape, true, BuilderPlug.Me.AutoAlignTextureOffsetsOnCreate))
+					if(BuilderPlug.Me.DrawAtFloor(shape, true, BuilderPlug.Me.AutoAlignTextureOffsetsOnCreate))
 					{
 						// Update cached values after each step...
 						General.Map.Map.Update();

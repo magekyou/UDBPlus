@@ -256,6 +256,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			//mxd
 			General.Actions.BindMethods(this);
 			InitOrbit();
+			InitFloor();
 
 			// Register toasts
 			General.ToastManager.RegisterToast(ToastMessages.VISUALSLOPING, "Visual sloping", "Toasts related to visual sloping");
@@ -270,6 +271,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			{
 				// Clean up
 				EndOrbit(false);
+				if(floorButton!=null) { General.Interface.RemoveButton(floorButton); floorButton.Dispose(); floorButton=null; }
 				if(isoButton!=null) { General.Interface.RemoveButton(isoButton); isoButton.Dispose(); isoButton=null; }
 				General.Interface.RemoveDocker(undoredodocker);
 
@@ -557,6 +559,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		public override void OnMapCloseBegin()
 		{
 			EndOrbit(false);
+			ResetFloor();
 			drawingOverridesPanel.Terminate();
 			General.Interface.RemoveDocker(drawingOverridesDocker);
 		}

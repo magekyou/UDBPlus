@@ -48,3 +48,22 @@ foreach($step in 0.5,1,8,16,32,64,128,256){
  }
 }
 '511 cell footprints and 360 grid coordinate checks passed'
+$builder=$plugin.GetType($ns+'BuilderPlug',$true)
+foreach($class in 'BuilderPlug','BoundaryRepair','DragGeometryMode','EditSelectionMode','SectorsMode','LinedefsMode','VerticesMode'){
+ $type=$plugin.GetType($ns+$class,$true)
+ foreach($m in $type.GetMethods($methods)){
+  if($m.Name -in 'Finish','Fill','OnSelectBegin','DrawAtFloor','PickFloor','SetDrawingHeight','OnAccept','OnDisengage','InitFloor'){
+   [Runtime.CompilerServices.RuntimeHelpers]::PrepareMethod($m.MethodHandle)
+  }
+ }
+}
+foreach($base in -256,0,64,192){
+ foreach($roomHeight in 64,128,192){
+  foreach($z in -512,0,64,256,1024){
+   if($builder::NewCeiling($base,($base+$roomHeight),$z,$false) -ne ($z+$roomHeight)){throw 'Headroom changed'}
+   $expected=if($base+$roomHeight -gt $z){$base+$roomHeight}else{$z+$roomHeight}
+   if($builder::NewCeiling($base,($base+$roomHeight),$z,$true) -ne $expected){throw 'Ceiling override failed'}
+  }
+ }
+}
+'120 drawing height checks passed'
