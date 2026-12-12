@@ -27,6 +27,10 @@ ISO projects real map coordinates. You can select, edit properties, drag, draw, 
 
 Isolation is visual. Standard shared vertices, sidedefs, snapping, global actions and scripts still operate on the same map. Changing a common boundary can affect an adjoining hidden room. Use a test copy for initial evaluation, especially for overlapping 3D floors or scripted sectors.
 
+### Automatic wall textures
+
+In 2D or ISO Sectors Mode, use Draw Settings → Sidedef texture overrides. New ceiling steps use Upper and floor steps use Lower. With those overrides disabled or blank, both use the default wall texture. Deleting a sector fills newly solid walls with the Middle default. Existing textures are kept. This applies to height shortcuts, gradients and confirmed sector properties. Changes share the original undo record. Previously missing faces can be painted with Alt + right-click in ISO.
+
 ### Staging and validation
 
 Run ./Build-Custom.ps1 -Stage to compile into GIT_Build/ISO without touching an active editor. Run ./Test-Custom.ps1 -Stage and ./Test-OrbitBindings.ps1 -Stage in fresh PowerShell 7 processes. Start-ISO.cmd uses that build. Start-UDBPlus.cmd installs a prepared Build/BuilderModes.pending file on startup if present, saving the prior plugin as Build/BuilderModes.previous. Close the standard editor before installing a pending update.

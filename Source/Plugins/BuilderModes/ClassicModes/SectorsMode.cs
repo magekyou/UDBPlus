@@ -1178,7 +1178,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 						//mxd. Show realtime vertex edit dialog
 						General.Interface.OnEditFormValuesChanged += sectorEditForm_OnValuesChanged;
+						var walls = new ExposedWalls(editsectors);
 						DialogResult result = General.Interface.ShowEditSectors(editsectors);
+						if(result == DialogResult.OK) walls.Apply();
 						General.Interface.OnEditFormValuesChanged -= sectorEditForm_OnValuesChanged;
 
 						allowautosave = true;
@@ -2067,6 +2069,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			// Anything to do?
 			if(selectedsectors.Count > 0)
 			{
+				string middle = ExposedWalls.Middle();
 				General.Map.Map.BeginAddRemove(); //mxd
 
 				// Dispose selected sectors
@@ -2097,18 +2100,11 @@ namespace CodeImp.DoomBuilder.BuilderModes
 								lines[i].FlipSidedefs();
 							}
 
-							//mxd. Check textures.
-							if(lines[i].Front.MiddleRequired() && lines[i].Front.LongMiddleTexture == MapSet.EmptyLongName) 
-							{
-								if(lines[i].Front.LongHighTexture != MapSet.EmptyLongName) 
-								{
-									lines[i].Front.SetTextureMid(lines[i].Front.HighTexture);
-								} 
-								else if(lines[i].Front.LongLowTexture != MapSet.EmptyLongName) 
-								{
-									lines[i].Front.SetTextureMid(lines[i].Front.LowTexture);
-								}
-							}
+							// A former portal now needs a solid middle texture.
+							var front = lines[i].Front;
+							string texture = ExposedWalls.Choose(front.MiddleTexture, front.MiddleRequired(), true, middle,
+								front.LongHighTexture != MapSet.EmptyLongName ? front.HighTexture : front.LowTexture);
+							if(texture != null) front.SetTextureMid(texture);
 
 							//mxd. Do we still need high/low textures?
 							lines[i].Front.RemoveUnneededTextures(false);
@@ -2119,7 +2115,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					}
 				}
 
-				General.Map.Map.EndAddRemove(); //mxd
+				General.Map.Map.EndAddRemove();
+				General.Map.Data.UpdateUsedTextures(); //mxd
 
 				// Recreate the blockmap since it shouldn't include the deleted sectors anymore
 				CreateBlockmap();
@@ -2415,6 +2412,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				InterpolationTools.Mode interpolationmode = (InterpolationTools.Mode)BuilderPlug.Me.MenusForm.GradientInterpolationMenu.SelectedIndex; //mxd
 
 				// Go for all sectors in between first and last
+				var walls = new ExposedWalls(orderedselection);
 				int index = 0;
 				foreach(Sector s in orderedselection) 
 				{
@@ -2423,6 +2421,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					index++;
 				}
 
+				walls.Apply();
+				General.Interface.RedrawDisplay();
 				// Update
 				General.Interface.RefreshInfo();
 				General.Map.IsChanged = true;
@@ -2450,6 +2450,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				InterpolationTools.Mode interpolationmode = (InterpolationTools.Mode)BuilderPlug.Me.MenusForm.GradientInterpolationMenu.SelectedIndex; //mxd
 
 				// Go for all sectors in between first and last
+				var walls = new ExposedWalls(orderedselection);
 				int index = 0;
 				foreach(Sector s in orderedselection) 
 				{
@@ -2458,6 +2459,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					index++;
 				}
 
+				walls.Apply();
+				General.Interface.RedrawDisplay();
 				// Update
 				General.Interface.RefreshInfo();
 				General.Map.IsChanged = true;
@@ -2488,7 +2491,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			General.Map.UndoRedo.CreateUndo("Floor heights change", this, UndoGroup.FloorHeightChange, CreateSelectionCRC(selected));
 
 			// Change heights
+			var walls = new ExposedWalls(selected);
 			foreach(Sector s in selected) s.FloorHeight -= 8;
+			walls.Apply();
 
 			// Update
 			General.Interface.RefreshInfo();
@@ -2515,7 +2520,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			General.Map.UndoRedo.CreateUndo("Floor heights change", this, UndoGroup.FloorHeightChange, CreateSelectionCRC(selected));
 
 			// Change heights
+			var walls = new ExposedWalls(selected);
 			foreach(Sector s in selected) s.FloorHeight += 8;
+			walls.Apply();
 
 			// Update
 			General.Interface.RefreshInfo();
@@ -2542,7 +2549,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			General.Map.UndoRedo.CreateUndo("Ceiling heights change", this, UndoGroup.CeilingHeightChange, CreateSelectionCRC(selected));
 
 			// Change heights
+			var walls = new ExposedWalls(selected);
 			foreach(Sector s in selected) s.CeilHeight -= 8;
+			walls.Apply();
 
 			// Update
 			General.Interface.RefreshInfo();
@@ -2569,7 +2578,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			General.Map.UndoRedo.CreateUndo("Ceiling heights change", this, UndoGroup.CeilingHeightChange, CreateSelectionCRC(selected));
 
 			// Change heights
+			var walls = new ExposedWalls(selected);
 			foreach(Sector s in selected) s.CeilHeight += 8;
+			walls.Apply();
 
 			// Update
 			General.Interface.RefreshInfo();
@@ -2944,5 +2955,68 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 
 		#endregion
+	}
+
+	// Capture both sides before a batch edit. Only fill faces that become required
+	// after the whole batch, within the caller's existing undo record.
+	internal sealed class ExposedWalls
+	{
+		private readonly HashSet<Sidedef> upper = new HashSet<Sidedef>();
+		private readonly HashSet<Sidedef> lower = new HashSet<Sidedef>();
+
+		internal ExposedWalls(IEnumerable<Sector> sectors)
+		{
+			foreach(var sector in sectors)
+			foreach(var side in sector.Sidedefs)
+			{
+				if(side.Other == null) continue;
+				Capture(side);
+				Capture(side.Other);
+			}
+		}
+
+		private void Capture(Sidedef side)
+		{
+			if(side.LongHighTexture == MapSet.EmptyLongName && !side.HighRequired()) upper.Add(side);
+			if(side.LongLowTexture == MapSet.EmptyLongName && !side.LowRequired()) lower.Add(side);
+		}
+
+		public static string Choose(string existing, bool required, bool useOverride, string preferred, string fallback)
+		{
+			if(!required || (!string.IsNullOrEmpty(existing) && existing != "-")) return null;
+			if(useOverride && !string.IsNullOrEmpty(preferred) && preferred != "-") return preferred;
+			return string.IsNullOrEmpty(fallback) || fallback == "-" ? null : fallback;
+		}
+
+		internal static string Middle()
+		{
+			var options = General.Map.Options;
+			if(string.IsNullOrEmpty(options.DefaultWallTexture) || options.DefaultWallTexture == "-")
+				General.Settings.FindDefaultDrawSettings();
+			return Choose("-", true, true, options.DefaultWallTexture, General.Map.Config.DefaultWallTexture);
+		}
+
+		internal void Apply()
+		{
+			var options = General.Map.Options;
+			bool changed = false;
+			foreach(var side in upper)
+			{
+				if(side.IsDisposed || !side.HighRequired()) continue;
+				string name = Choose(side.HighTexture, true, options.OverrideTopTexture, options.DefaultTopTexture, Middle());
+				if(name == null) continue;
+				side.SetTextureHigh(name);
+				changed = true;
+			}
+			foreach(var side in lower)
+			{
+				if(side.IsDisposed || !side.LowRequired()) continue;
+				string name = Choose(side.LowTexture, true, options.OverrideBottomTexture, options.DefaultBottomTexture, Middle());
+				if(name == null) continue;
+				side.SetTextureLow(name);
+				changed = true;
+			}
+			if(changed) General.Map.Data.UpdateUsedTextures();
+		}
 	}
 }

@@ -25,3 +25,14 @@ foreach($name in 'IsoCamera','IsoSession','BaseClassicMode','WallCommands'){
  }
 }
 "Verified action bindings and compiled $count methods against $($core.GetName().Version) without invoking the editor"
+$walls=$plugin.GetType($ns+'ExposedWalls',$true)
+foreach($m in $walls.GetMethods($methods)){[Runtime.CompilerServices.RuntimeHelpers]::PrepareMethod($m.MethodHandle)}
+foreach($part in 'UPPER','LOWER','MIDDLE'){
+ if($walls::Choose('-', $true, $true, $part, 'BRICK') -ne $part){throw "Override failed for $part"}
+ if($walls::Choose('-', $true, $false, $part, 'BRICK') -ne 'BRICK'){throw "Fallback failed for $part"}
+ if($walls::Choose('KEEP', $true, $true, $part, 'BRICK')){throw "Existing $part replaced"}
+ if($walls::Choose('-', $false, $true, $part, 'BRICK')){throw "Hidden $part filled"}
+}
+if($walls::Choose('-', $true, $true, '-', 'BRICK') -ne 'BRICK'){throw 'Blank override failed'}
+if($walls::Choose('-', $true, $true, '-', '-')){throw 'Empty texture assigned'}
+'14 wall texture choice checks passed'
