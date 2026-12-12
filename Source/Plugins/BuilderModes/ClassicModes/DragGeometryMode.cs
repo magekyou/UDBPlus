@@ -420,6 +420,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 				// Make undo for the dragging
 				General.Map.UndoRedo.CreateUndo(undodescription);
+				var history=PlacementHistory.Begin("Move sector",General.Map.Map.GetSectorsFromLinedefs(General.Map.Map.LinedefsFromMarkedVertices(false,true,false)));
 				var repair=new BoundaryRepair(selectedverts.Where(v=>!v.IsDisposed).SelectMany(v=>v.Linedefs));
 
 				// Move selected geometry to final position
@@ -560,6 +561,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				}
 
 				repair.Finish();
+				if(history!=null) history.Commit();
 				// Update cached values
 				General.Map.Map.Update();
 

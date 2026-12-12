@@ -305,6 +305,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 						"This grid needs more precision than the map format supports.");
 					Require(!Room(r.Location).Sidedefs.Any(sd=>Crosses(sd.Line,min,max)),"A wall crosses this patch. Use a smaller grid or split the selection.");
 				}
+				var history=move?null:PlacementHistory.Begin("Grid cells");
 				General.Map.UndoRedo.CreateUndo(move?"Move cell surfaces":delta==0?"Cut grid cells":"Adjust cell height");
 				undo=true;
 				map.ClearAllSelected();
@@ -341,6 +342,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				General.Map.Data.UpdateUsedTextures();
 				General.Map.IsChanged=true;
 				cells.Clear();cells.UnionWith(next);
+				if(history!=null) history.Commit(next.Select(p=>rooms[p]));
 				undo=false;
 				if(delta==0 && !move) StopCells();
 				General.Interface.DisplayStatus(StatusType.Action,"Edited "+next.Count+" grid cells.");

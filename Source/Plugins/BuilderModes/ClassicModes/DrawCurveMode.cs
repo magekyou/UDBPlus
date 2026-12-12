@@ -186,6 +186,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(points.Count > 0) 
 			{
 				// Make undo for the draw
+				var placementHistory=PlacementHistory.Begin("Draw sector");
 				General.Map.UndoRedo.CreateUndo("Curve draw");
 
 				// Make an analysis and show info
@@ -281,6 +282,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					List<Sector> newsectors = General.Map.Map.GetMarkedSectors(true);
 					if (BuilderPlug.Me.EditNewSector && (newsectors.Count > 0))
 						General.Interface.ShowEditSectors(newsectors);
+					if(placementHistory!=null) placementHistory.Commit();
 
 					// Update the used textures
 					General.Map.Data.UpdateUsedTextures();

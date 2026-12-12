@@ -14,7 +14,7 @@ foreach($class in 'BuilderPlug','LinedefsMode','BaseVisualMode'){
    if($a.AttributeType.Name -eq 'BeginActionAttribute'){$a.ConstructorArguments[0].Value}
   }
  }
- $required=if($class -eq 'BuilderPlug'){'isolateorbit'}else{'blockoutwall','extrudewall','repeatblock'}
+ $required=if($class -eq 'BuilderPlug'){@('isolateorbit','liftbuild')}else{'blockoutwall','extrudewall','repeatblock'}
  foreach($action in $required){ if(@($names | Where-Object {$_ -eq $action}).Count -ne 1){throw "Binding error $class $action"} }
 }
 $count=0
@@ -72,7 +72,7 @@ foreach($property in 'Writer','Manager'){
  $value=$bridge.GetProperty($property,[Reflection.BindingFlags]'Static,NonPublic').GetValue($null)
  if(!$value){throw "Unavailable UDB prefab API $property"}
 }
-foreach($name in 'BuildShelf','NativeBuild','SavedBuild'){
+foreach($name in 'BuildShelf','NativeBuild','SavedBuild','RoomImage','Placement','PlacementHistory'){
  $type=$plugin.GetType($ns+$name,$true)
  foreach($m in $type.GetMethods($methods)){
   if(!$m.IsAbstract -and !$m.ContainsGenericParameters){[Runtime.CompilerServices.RuntimeHelpers]::PrepareMethod($m.MethodHandle)}

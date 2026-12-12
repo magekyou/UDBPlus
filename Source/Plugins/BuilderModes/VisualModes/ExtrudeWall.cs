@@ -100,6 +100,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(problem!=null) { General.Interface.DisplayStatus(StatusType.Warning,problem); return; }
 			clear();
 
+			var history=plan.Kind==BuildKind.Resize?null:PlacementHistory.Begin(plan.Kind.ToString());
 			General.Map.UndoRedo.CreateUndo("UDBPlus "+plan.Kind);
 			try
 			{
@@ -108,6 +109,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				General.Map.Map.Update();
 				General.Map.Data.UpdateUsedTextures();
 				General.Map.IsChanged=true;
+				if(history!=null) history.Commit();
 			}
 			catch(Exception ex)
 			{

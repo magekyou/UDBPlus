@@ -18,6 +18,11 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private BuildShelf shelf;
 		private Docker buildDocker;
 		private ToolStripButton buildsButton;
+		[CodeImp.DoomBuilder.Actions.BeginAction("liftbuild")]
+		private void LiftBuild()
+		{
+			if(shelf!=null && General.Map!=null) shelf.LiftFromMap();
+		}
 		private void InitBuilds()
 		{
 			shelf=new BuildShelf();
@@ -111,9 +116,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		internal BuildShelf()
 		{
 			Dock=DockStyle.Fill;AutoScroll=true;
-			var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=10,Padding=new Padding(5),MinimumSize=new Size(192,436)};
+			var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=11,Padding=new Padding(5),MinimumSize=new Size(192,470)};
 			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-			for(int i=0;i<10;i++) layout.RowStyles.Add(i==1?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,i==0?24:i==2?110:i==3?29:i==9?66:33));
+			for(int i=0;i<11;i++) layout.RowStyles.Add(i==1?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,i==0?24:i==2?110:i==3?29:i==10?66:33));
 			AddWide(layout,new Label {Text="SAVED BUILDS",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0);
 			AddWide(layout,list,1);AddWide(layout,preview,2);AddWide(layout,title,3);
 			AddButton(layout,"Save new",0,4,()=>Save(null,Selected()));
@@ -125,8 +130,12 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			AddButton(layout,"Place copy",0,7,()=>Place(RequireItem(),false));
 			AddButton(layout,"Move last",1,7,()=>Place(RequireItem(),true));
 			var lift=new Button {Text="Lift selected sectors",Dock=DockStyle.Fill};
-			lift.Click+=(s,e)=>Run(Lift);
-			AddWide(layout,lift,8);AddWide(layout,note,9);Controls.Add(layout);
+			lift.Click+=(s,e)=>LiftFromMap();
+			AddWide(layout,lift,8);AddButton(layout,"History",0,9,ShowHistory);
+			var remember=new CheckBox{Text="Remember",Checked=PlacementHistory.Enabled,Dock=DockStyle.Fill};
+			remember.CheckedChanged+=(a,b)=>PlacementHistory.Enabled=remember.Checked;
+			layout.Controls.Add(remember,1,9);
+			AddWide(layout,note,10);Controls.Add(layout);
 			list.SelectedIndexChanged+=(s,e)=>{ title.Text=Current==null?"":Current.Title;preview.Invalidate(); };
 			list.DoubleClick+=(s,e)=>Run(()=>Place(RequireItem(),false));
 			preview.Paint+=PaintPreview;
@@ -369,10 +378,99 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 		}
 
+		internal void LiftFromMap()
+		{
+			Run(()=>{
+				var selected=Selected();
+				if(PlacementHistory.Enabled && selected.Count==1)
+				{
+					string key=RoomImage.Shape(selected.First());
+					var source=PlacementHistory.Entries.FirstOrDefault(e=>e.Built.Contains(key));
+					if(source!=null && source.Built.Count>1)
+					{
+						var live=PlacementHistory.Live();
+						if(source.Built.All(k=>live.ContainsKey(k) && live[k]!=null))
+						{
+							var answer=MessageBox.Show(General.Interface,"Lift all "+source.Built.Count+" sectors of this recorded build? Choose No to lift just the selected sector.",
+								"Lift build",MessageBoxButtons.YesNoCancel);
+							if(answer==DialogResult.Cancel) return;
+							if(answer==DialogResult.Yes)
+								SelectSource(new SavedBuild {Source=new HashSet<Sector>(source.Built.Select(k=>live[k])),Things=source.FindActors()});
+						}
+					}
+				}
+				Lift();
+			});
+		}
+
+		private void ShowHistory()
+		{
+			var live=PlacementHistory.Live();
+			var available=PlacementHistory.Entries.Where(p=>p.Built.All(k=>live.ContainsKey(k) && live[k]!=null)).ToArray();
+			if(available.Length==0) throw new InvalidOperationException("No recorded placements with intact outlines. History starts with new edits.");
+			using(var dialog=new Form {Text="Placement history",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(500,374),
+				MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog,ShowInTaskbar=false})
+			{
+				var rows=new ListBox{Left=14,Top=14,Width=472,Height=235,IntegralHeight=false,HorizontalScrollbar=true};
+				foreach(var record in available)
+				{
+					var room=live[record.Built.First()];
+					rows.Items.Add(record+"    /    #"+room.Index+"    Z "+room.FloorHeight+"    "+room.FloorTexture);
+				}
+				var status=new Label{Left=14,Top=260,Width=470,Height=57};
+				rows.SelectedIndexChanged+=(a,b)=>{
+					if(rows.SelectedIndex<0) return;
+					var p=available[rows.SelectedIndex];
+					status.Text=p.Matches(live)?"Original footprint available. Select the build, then use Lift selected sectors to restore and reposition it."
+						:"Surrounding geometry has changed. Automatic restoration is unavailable. You can still select the build.";
+				};
+				rows.SelectedIndex=0;
+				var liftNow=new Button{Text="Lift build",Left=14,Top=332,Width=118,Height=28,DialogResult=DialogResult.Yes};
+				var pick=new Button{Text="Select build",Left=246,Top=332,Width=118,Height=28,DialogResult=DialogResult.OK};
+				var cancel=new Button{Text="Close",Left=374,Top=332,Width=112,Height=28,DialogResult=DialogResult.Cancel};
+				dialog.Controls.AddRange(new Control[]{rows,status,liftNow,pick,cancel});
+				dialog.AcceptButton=pick;dialog.CancelButton=cancel;
+				var choice=dialog.ShowDialog(this);
+				if((choice!=DialogResult.OK && choice!=DialogResult.Yes) || rows.SelectedIndex<0) return;
+				var chosen=available[rows.SelectedIndex];
+				var selected=new HashSet<Sector>(chosen.Built.Select(k=>live[k]));
+				SelectSource(new SavedBuild {Source=selected,Things=chosen.FindActors()});
+				if(choice==DialogResult.Yes) Lift(); else note.Text="Selected "+chosen.Name+". Use Lift selected sectors to reposition.";
+			}
+		}
+
+		private bool RestoreRemembered(HashSet<Sector> rooms,SectorsMode mode)
+		{
+			var record=PlacementHistory.Find(rooms);
+			if(record==null) return false;
+			var live=PlacementHistory.Live();
+			if(!record.Matches(live))
+			{
+				return MessageBox.Show(this,"The surroundings changed after placement. No history will be applied. Open manual footprint choices instead?",
+					"Placement conflict",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes;
+			}
+			var answer=MessageBox.Show(this,"Restore the original footprint and lift the current build?\r\n\r\nYes restores the recorded geometry. No opens manual choices. Cancel leaves the map unchanged.\r\n\r\nA copy is saved first. If you cancel placement, undo once to put the build back.",
+				"Remembered placement",MessageBoxButtons.YesNoCancel);
+			if(answer==DialogResult.Cancel) return true;
+			if(answer==DialogResult.No) return false;
+			foreach(var t in record.FindActors()) t.Selected=true;
+			var item=Save(null,rooms);
+			try {record.Restore(live,item.Things.ToArray());}
+			finally
+			{
+				mode.RefreshCells();
+				General.Interface.RedrawDisplay();
+			}
+			item.Source=null;item.Things=null;
+			Place(item,false);
+			return true;
+		}
+
 		private void Lift()
 		{
 			var rooms=Selected();
 			if(rooms.Any(s=>s.IsDisposed)) throw new InvalidOperationException("Reselect the build before lifting.");
+			if(RestoreRemembered(rooms,(SectorsMode)General.Editing.Mode)) return;
 			var connected=new HashSet<Sector>();
 			var queue=new Queue<Sector>();
 			queue.Enqueue(rooms.First());

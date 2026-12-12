@@ -27,6 +27,17 @@ ISO projects real map coordinates. You can select, edit properties, drag, draw, 
 
 Isolation is visual. Standard shared vertices, sidedefs, snapping, global actions and scripts still operate on the same map. Changing a common boundary can affect an adjoining hidden room. Use a test copy for initial evaluation, especially for overlapping 3D floors or scripted sectors.
 
+### Placement history
+
+**Builds → Remember** is on by default. Draw a room or move an independent sector into another room. In Sectors Mode select it and press **Ctrl+Shift+L**. Pick a single member of a recorded group to get an option to lift the whole group. The lift prompt offers original-footprint restoration or manual fill. **Builds → History** lists placements with intact outlines and can select or lift one directly.
+
+The tool saves the current build before it restores the original map geometry and starts a fresh placement. To abandon the move, cancel placement and undo the restoration once. This is separate from the reusable Builds library. Changes to heights and textures on the build are taken from the current selection. Newly placed Things can be recognized by type and exact position when unique. Select moved or ambiguous Things explicitly if they should travel with the build.
+
+- Records cover new drawn sectors, grids, fresh CELLS cuts, arenas, wall extensions, paste and prefab placement, and moves of detached groups. Ordinary dragging of previously attached sectors, height-only edits and fully swallowed rooms have no guaranteed restoration record.
+- Simple islands lift out of the surrounding room without rebuilding it. For shared boundaries the editor checks affected rooms, restores their geometry and checks the result. Changed surroundings may require manual fill. If the original outline has been erased, use Undo or a previously saved build. The editor does not infer lost boundaries.
+- Normal saves keep up to 128 records within a 32 MiB history budget in a companion file such as OrbitDemo.wad.MAP01.udbplus. Keep it with the WAD. Renaming or changing map format may invalidate the history. Test runs and autosaves do not write it. Turning Remember off pauses capture and automatic matching. History is local and cannot recover unrecorded edits.
+- Run Test-PlacementHistory.ps1 in a fresh PowerShell 7 process for the in-memory geometry fixture. This checks restoration and conflict handling separately from the interactive plugin.
+
 ### Builds
 
 Click **Builds** on the toolbar to open the side panel in 2D or ISO. In Sectors Mode, select a room or group of rooms before merging them with other geometry. Type a name below the preview and press **Save new**. Selected Things inside the rooms are included. The library is stored locally under Builds beside the launchers. Both portable editors use that folder.

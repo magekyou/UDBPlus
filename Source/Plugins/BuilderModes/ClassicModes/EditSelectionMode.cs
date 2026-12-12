@@ -152,6 +152,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private bool modealreadyswitching;
 		private bool clearselection; //mxd
 		private bool pasting;
+		private PlacementHistory placement;
 		private bool autodrag; //mxd
 		private PasteOptions pasteoptions;
 		private HeightAdjustMode heightadjustmode; //mxd
@@ -1294,6 +1295,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			base.OnEngage();
 			
+			placement=pasting?PlacementHistory.PendingPaste:PlacementHistory.Begin("Move build",General.Map.Map.GetSelectedSectors(true));
+			PlacementHistory.PendingPaste=null;
 			autodrag = (pasting && mouseinside && BuilderPlug.Me.AutoDragOnPaste);
 			snaptonearest = General.Interface.AutoMerge; //mxd
 			selectedsectors = new Dictionary<Sector, SectorTextureInfo>(); //mxd
@@ -1945,6 +1948,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				}
 				
 				repair.Finish();
+				if(placement!=null) {placement.Commit();placement=null;}
 				// Update cached values
 				General.Map.Data.UpdateUsedTextures();
 				General.Map.Map.Update();

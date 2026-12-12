@@ -23,6 +23,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			{
 				if(dialog.ShowDialog(General.Interface)!=DialogResult.OK || dialog.Plan==null) return;
 				var map=General.Map.Map;
+				var history=PlacementHistory.Begin("Arena");
 				General.Map.UndoRedo.CreateUndo("Stamp arena");
 				try
 				{
@@ -72,6 +73,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					General.Map.ThingsFilter.Update();
 					General.Map.Data.UpdateUsedTextures();
 					General.Map.IsChanged=true;
+					if(history!=null) history.Commit();
 				}
 				catch(Exception ex)
 				{

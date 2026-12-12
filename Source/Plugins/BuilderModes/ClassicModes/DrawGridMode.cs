@@ -91,6 +91,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(gridpoints.Count > 0) 
 			{
 				// Make undo for the draw
+				var history=PlacementHistory.Begin("Draw grid");
 				General.Map.UndoRedo.CreateUndo("Grid draw");
 
 				// Make an analysis and show info
@@ -138,12 +139,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					}
 					else
 					{
+						history=null;
 						// Drawing failed
 						// NOTE: I have to call this twice, because the first time only cancels this volatile mode
 						General.Map.UndoRedo.WithdrawUndo();
 						General.Map.UndoRedo.WithdrawUndo();
 					}
 				}
+				if(history!=null) history.Commit();
 			}
 
 			// Done

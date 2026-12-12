@@ -540,6 +540,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			General.Interface.AddDocker(drawingOverridesDocker);
 			drawingOverridesPanel.Setup();
 			General.Interface.AddDocker(buildDocker);
+			PlacementHistory.Load();
 			shelf.Open();
 			MakeDoor = new MakeDoorSettings(General.Map.Config.MakeDoorDoor, General.Map.Config.MakeDoorTrack, General.Map.Config.MakeDoorCeiling, MakeDoor.ResetOffsets, MakeDoor.ApplyActionSpecials, MakeDoor.ApplyTag);
 			ResetCopyProperties();
@@ -556,6 +557,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			General.Interface.AddDocker(drawingOverridesDocker);
 			drawingOverridesPanel.Setup();
 			General.Interface.AddDocker(buildDocker);
+			PlacementHistory.Load();
 			shelf.Open();
 			General.Map.Renderer2D.UpdateExtraFloorFlag();
 			MakeDoor = new MakeDoorSettings(General.Map.Config.MakeDoorDoor, General.Map.Config.MakeDoorTrack, General.Map.Config.MakeDoorCeiling, MakeDoor.ResetOffsets, MakeDoor.ApplyActionSpecials, MakeDoor.ApplyTag);
@@ -567,6 +569,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			EndOrbit(false);
 			ResetFloor();
+			PlacementHistory.Clear();
 			shelf.ClearMap();
 			General.Interface.RemoveDocker(buildDocker);
 			drawingOverridesPanel.Terminate();
