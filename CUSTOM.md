@@ -27,6 +27,18 @@ ISO projects real map coordinates. You can select, edit properties, drag, draw, 
 
 Isolation is visual. Standard shared vertices, sidedefs, snapping, global actions and scripts still operate on the same map. Changing a common boundary can affect an adjoining hidden room. Use a test copy for initial evaluation, especially for overlapping 3D floors or scripted sectors.
 
+### Builds
+
+Click **Builds** on the toolbar to open the side panel in 2D or ISO. In Sectors Mode, select a room or group of rooms before merging them with other geometry. Type a name below the preview and press **Save new**. Selected Things inside the rooms are included. The library is stored locally under Builds beside the launchers. Both portable editors use that folder.
+
+- **Place copy** or double-click inserts the saved geometry using UDB prefab placement with tag renumbering. Position the selection and confirm. Each copy is independent.
+- **Move last** undoes the selected build’s most recent placement and starts placing it again. It works only while that placement is the next undo operation. Cancelling the replacement leaves the library copy available.
+- **Select source** reselects the original rooms during this map session. **+ Sectors** and **− Sectors** change library membership from the current selection and refresh the preview without changing the map. **Update** replaces the saved build with the current selection, including the name and selected Things. Use Update to relink after reopening. Placed copies do not change when the library changes.
+- **Lift selected sectors** saves a new snapshot, removes one connected group and starts independent placement. If the footprint is enclosed by one neighboring sector the old opening is filled with that sector. An exterior footprint becomes empty. Review the confirmation carefully. Cancel placement and undo once to restore the source. Ambiguous boundaries with multiple neighbors are rejected. Test on a copy first.
+- **Remove** takes the snapshot out of the library without deleting any room from the map.
+
+If stitching has already erased the original boundaries, undo the merge before saving. The plugin cannot reconstruct lost geometry. A session source link needs intact sector objects. Snapshots contain map geometry and use the receiving map's resource files. Build files and previous versions stay local.
+
 ### Drawing floor
 
 Left-click a sector, linedef or vertex in a standard 2D tool or in ISO. The toolbar shows the sampled floor height in map units. Click the Z button to return to automatic heights. The height stays set until the next pick, reset or map close. Shared points in ISO use the nearest visible elevation. In plan view, click inside the desired sector if a shared point is ambiguous.

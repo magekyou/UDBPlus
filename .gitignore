@@ -18,3 +18,5 @@ bin
 /Source/Core/*.user
 /Source/Native/*.log
 /Build/builder
+
+/Builds/

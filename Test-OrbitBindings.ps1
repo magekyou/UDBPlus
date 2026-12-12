@@ -67,3 +67,33 @@ foreach($base in -256,0,64,192){
  }
 }
 '120 drawing height checks passed'
+$bridge=$plugin.GetType($ns+'NativeBuild',$true)
+foreach($property in 'Writer','Manager'){
+ $value=$bridge.GetProperty($property,[Reflection.BindingFlags]'Static,NonPublic').GetValue($null)
+ if(!$value){throw "Unavailable UDB prefab API $property"}
+}
+foreach($name in 'BuildShelf','NativeBuild','SavedBuild'){
+ $type=$plugin.GetType($ns+$name,$true)
+ foreach($m in $type.GetMethods($methods)){
+  if(!$m.IsAbstract -and !$m.ContainsGenericParameters){[Runtime.CompilerServices.RuntimeHelpers]::PrepareMethod($m.MethodHandle)}
+ }
+}
+$saved=$plugin.GetType($ns+'SavedBuild',$true)
+$temp=Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N')+'.udbbuild')
+$entry=[Activator]::CreateInstance($saved,$true)
+$flags=[Reflection.BindingFlags]'NonPublic,Instance'
+$saved.GetField('FileName',$flags).SetValue($entry,$temp)
+$saved.GetField('Count',$flags).SetValue($entry,2)
+$saved.GetField('Title',$flags).SetValue($entry,'Hall Ω')
+$saved.GetField('Lines',$flags).SetValue($entry,[Drawing.PointF[]]@([Drawing.PointF]::new(-32,16),[Drawing.PointF]::new(32,16)))
+foreach($len in 32,1024,73){
+ $bytes=[byte[]]::new($len)
+ [Random]::new($len).NextBytes($bytes)
+ $saved.GetMethod('Write',$flags).Invoke($entry,[object[]](,$bytes))
+ $values=[object[]]@([string]$temp,$null,$true)
+ $copy=$saved.GetMethod('Read',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,$values)
+ if($copy.ToString() -ne 'Hall Ω   ·   2' -or [Convert]::ToBase64String($values[1]) -ne [Convert]::ToBase64String($bytes)){throw 'Saved build mismatch'}
+}
+[IO.File]::Delete($temp)
+[IO.File]::Delete($temp+'.previous')
+'Verified prefab API, shelf methods and 3 build file round trips'

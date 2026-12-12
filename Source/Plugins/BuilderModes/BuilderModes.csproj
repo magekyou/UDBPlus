@@ -118,6 +118,7 @@
     <Compile Include="ClassicModes\BaseClassicMode.cs" />
     <Compile Include="ClassicModes\IsoCamera.cs" />
     <Compile Include="ClassicModes\IsoScene.cs" />
+    <Compile Include="Interface\BuildShelf.cs" />
     <Compile Include="ClassicModes\WorkFloor.cs" />
     <Compile Include="ClassicModes\IsoCells.cs" />
     <Compile Include="ClassicModes\IsoSession.cs" />

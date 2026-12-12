@@ -257,6 +257,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			General.Actions.BindMethods(this);
 			InitOrbit();
 			InitFloor();
+			InitBuilds();
 
 			// Register toasts
 			General.ToastManager.RegisterToast(ToastMessages.VISUALSLOPING, "Visual sloping", "Toasts related to visual sloping");
@@ -271,6 +272,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			{
 				// Clean up
 				EndOrbit(false);
+				if(buildsButton!=null) { General.Interface.RemoveButton(buildsButton); buildsButton.Dispose(); buildsButton=null; }
+				if(shelf!=null) { shelf.Dispose(); shelf=null; }
 				if(floorButton!=null) { General.Interface.RemoveButton(floorButton); floorButton.Dispose(); floorButton=null; }
 				if(isoButton!=null) { General.Interface.RemoveButton(isoButton); isoButton.Dispose(); isoButton=null; }
 				General.Interface.RemoveDocker(undoredodocker);
@@ -536,6 +539,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			//mxd
 			General.Interface.AddDocker(drawingOverridesDocker);
 			drawingOverridesPanel.Setup();
+			General.Interface.AddDocker(buildDocker);
+			shelf.Open();
 			MakeDoor = new MakeDoorSettings(General.Map.Config.MakeDoorDoor, General.Map.Config.MakeDoorTrack, General.Map.Config.MakeDoorCeiling, MakeDoor.ResetOffsets, MakeDoor.ApplyActionSpecials, MakeDoor.ApplyTag);
 			ResetCopyProperties();
 		}
@@ -550,6 +555,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			//mxd
 			General.Interface.AddDocker(drawingOverridesDocker);
 			drawingOverridesPanel.Setup();
+			General.Interface.AddDocker(buildDocker);
+			shelf.Open();
 			General.Map.Renderer2D.UpdateExtraFloorFlag();
 			MakeDoor = new MakeDoorSettings(General.Map.Config.MakeDoorDoor, General.Map.Config.MakeDoorTrack, General.Map.Config.MakeDoorCeiling, MakeDoor.ResetOffsets, MakeDoor.ApplyActionSpecials, MakeDoor.ApplyTag);
 			ResetCopyProperties();
@@ -560,6 +567,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			EndOrbit(false);
 			ResetFloor();
+			shelf.ClearMap();
+			General.Interface.RemoveDocker(buildDocker);
 			drawingOverridesPanel.Terminate();
 			General.Interface.RemoveDocker(drawingOverridesDocker);
 		}

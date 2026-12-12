@@ -1554,6 +1554,12 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		// When copying
 		public override bool OnCopyBegin()
 		{
+			if(NativeBuild.Capturing)
+			{
+				// A ring of selected walls must not capture the room inside the ring.
+				General.Map.Map.MarkAllSelectedGeometry(true,false,true,false,false);
+				return General.Map.Map.GetMarkedVertices(true).Count>0;
+			}
 			// No selection made? But we have a highlight!
 			if((General.Map.Map.GetSelectedSectors(true).Count == 0) && (highlighted != null))
 			{
