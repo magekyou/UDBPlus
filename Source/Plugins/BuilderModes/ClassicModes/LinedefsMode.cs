@@ -42,7 +42,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			  UseByDefault = true,
 			  SafeStartMode = true)]
 
-	public class LinedefsMode : BaseClassicMode
+	public partial class LinedefsMode : BaseClassicMode
 	{
 		#region ================== Constants
 
@@ -124,6 +124,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		// This highlights a new item
 		private void Highlight(Linedef l)
 		{
+			if(BuilderPlug.Me.OutsideOrbit(l)) l=null;
 			bool completeredraw = false;
 
 			// Often we can get away by simply undrawing the previous

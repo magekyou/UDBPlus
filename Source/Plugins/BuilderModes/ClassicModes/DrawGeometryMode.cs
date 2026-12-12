@@ -557,6 +557,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 		
 		// This gets the aligned and snapped draw position
+		internal virtual Vector2D[] OrbitPreview()
+		{
+			var path=new List<Vector2D>();
+			foreach(var p in points) path.Add(p.pos);
+			path.Add(GetCurrentPosition().pos);
+			return path.ToArray();
+		}
+
 		protected DrawnVertex GetCurrentPosition()
 		{
 			return GetCurrentPosition(mousemappos, snaptonearest, snaptogrid, snaptocardinaldirection, usefourcardinaldirections, renderer, points);

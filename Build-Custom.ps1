@@ -1,7 +1,8 @@
-param([string]$Original = "$PSScriptRoot\GIT_Build\Official")
+param([string]$Original = "$PSScriptRoot\GIT_Build\Official",[switch]$Stage)
 $ErrorActionPreference='Stop'
 $base=Join-Path $PSScriptRoot 'Source\Plugins\BuilderModes'
 $build=Join-Path $PSScriptRoot Build
+if($Stage){ $build=Join-Path $PSScriptRoot GIT_Build\ISO }
 if(!(Test-Path "$Original\Builder.exe")){
  $archive=Join-Path $PSScriptRoot GIT_Build\official.7z
  New-Item -ItemType Directory -Force $Original | Out-Null

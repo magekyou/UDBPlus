@@ -401,6 +401,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		// This highlights a new item
 		private void Highlight(Thing t)
 		{
+			if(BuilderPlug.Me.OutsideOrbit(t)) t=null;
 			// Set highlight association
 			if(t != null)
 			{

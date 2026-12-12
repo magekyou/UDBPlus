@@ -205,6 +205,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		// This highlights a new item
 		private void Highlight(Vertex v)
 		{
+			if(BuilderPlug.Me.OutsideOrbit(v)) v=null;
 			// Update display
 			if(renderer.StartPlotter(false))
 			{

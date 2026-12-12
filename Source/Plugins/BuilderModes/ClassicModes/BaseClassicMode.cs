@@ -71,7 +71,24 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 		#region ================== Methods
 
-		// This occurs when the user presses Copy. All selected geometry must be marked for copying!
+		public override void OnMouseMove(MouseEventArgs e)
+		{
+			base.OnMouseMove(BuilderPlug.Me.OrbitMouse(e));
+		}
+
+		protected override void OnEndMultiSelection()
+		{
+			base.OnEndMultiSelection();
+			BuilderPlug.Me.TrimOrbitSelection();
+		}
+
+		public override void OnProcess(long deltatime)
+		{
+			// Rotated virtual mouse coordinates can be outside the planar viewport.
+			if(!BuilderPlug.Me.InOrbit) base.OnProcess(deltatime);
+		}
+
+		// Mark selected geometry for the native copy operation.
 		public override bool OnCopyBegin()
 		{
 			General.Map.Map.MarkAllSelectedGeometry(true, false, true, true, false);

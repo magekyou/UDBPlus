@@ -2,6 +2,33 @@
 
 Run **Start-UDBPlus.cmd** in the checkout. This starts the Build copy with UDB portable mode. Configure Doom II resources and the GZDoom executable in this copy. Skip upstream updater prompts to keep the custom plugin. Work on disposable maps while evaluating this preview.
 
+## ISO • isolated editing
+
+In the standard editor, choose **ISO** on the view toolbar or press **Ctrl+Shift+I**. Start in a regular 2D mode. With a selection, ISO frames selected sectors or rooms adjacent to selected lines and vertices. With nothing selected, click inside a room or drag a box across the area. This includes whole sectors touched by the box. Starting ISO does not cut the map or copy geometry.
+
+For a quick trial, run **Start-ISO.cmd** after a staged build. It opens a separate portable copy with its own preferences. When the original Doom II WAD is in the default Steam location, the launcher opens a copy of Overlook as OrbitDemo.wad. Otherwise, configure game resources and open Examples/Overlook.wad manually. Keep a map open in only one editor at a time.
+
+| Control | Effect |
+| --- | --- |
+| Middle drag | Orbit horizontally and tilt from 15° up to a top-down view |
+| Shift + middle drag or right drag on the background | Pan |
+| Wheel | Zoom toward the point under the cursor |
+| Alt + arrow keys | Change yaw or tilt in steps |
+| PAN / ZOOM / ORBIT on the right | Drag a handle to change the camera |
+| FIT | Recenter and restore the initial 45° heading and isometric elevation |
+| V / L / S / T | Switch between UDB's Vertices, Linedefs, Sectors and Things tools |
+| Ctrl+Shift+B / E / T in Linedefs Mode | Build from a wall, extend, or repeat while pointed at a one-sided line |
+| Ctrl+Shift+I or ISO | Return to the previous plan position and zoom |
+| Esc | Cancel a pending area box or exit ISO from a stable tool. Finish or cancel an in-progress drawing or transform first. |
+
+ISO projects real map coordinates. You can select, edit properties, drag, draw, transform and undo through UDB. Near-facing walls are cut away, and closed ceilings are omitted. The viewport uses schematic shades, a compass and a grid. It does not duplicate material previews or every overlay from specialized tools. Some tools outside the classic editor, including first-person Visual Mode, leave ISO.
+
+Isolation is visual. Standard shared vertices, sidedefs, snapping, global actions and scripts still operate on the same map. Changing a common boundary can affect an adjoining hidden room. Use a test copy for initial evaluation, especially for overlapping 3D floors or scripted sectors.
+
+### Staging and validation
+
+Run ./Build-Custom.ps1 -Stage to compile into GIT_Build/ISO without touching an active editor. Run ./Test-Custom.ps1 -Stage and ./Test-OrbitBindings.ps1 -Stage in fresh PowerShell 7 processes. Start-ISO.cmd uses that build. Start-UDBPlus.cmd installs a prepared Build/BuilderModes.pending file on startup if present, saving the prior plugin as Build/BuilderModes.previous. Close the standard editor before installing a pending update.
+
 ## First run
 
 Open **Examples/Overlook.wad**, choose MAP01 and **GZDoom Doom UDMF** with Doom II resources. The example is a combat blockout with 20 imps, a clear perimeter, a west lift, an open balcony and a door leading to three connected rooms. It has no level exit. Use the center of the west opening to call the lift, board it and wait for it to return. Use the upper landing to call it from above.

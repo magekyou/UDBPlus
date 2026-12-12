@@ -208,6 +208,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		// Rectangle components
 		private Vector2D[] originalcorners; // lefttop, righttop, rightbottom, leftbottom
 		private Vector2D[] corners;
+		internal Vector2D[] OrbitCorners { get { return corners; } }
 		private FlatVertex[] cornerverts;
 		private RectangleF[] resizegrips;	// top, right, bottom, left
 		private RectangleF[] rotategrips;   // lefttop, righttop, rightbottom, leftbottom

@@ -1,5 +1,8 @@
+param([switch]$Stage)
+$build=Join-Path $PSScriptRoot Build
+if($Stage){ $build=Join-Path $PSScriptRoot GIT_Build\ISO }
 $ErrorActionPreference='Stop'
-$asm=[Reflection.Assembly]::LoadFile("$PSScriptRoot\Build\Plugins\BuilderModes.dll")
+$asm=[Reflection.Assembly]::LoadFile("$build\Plugins\BuilderModes.dll")
 $name=$asm.GetManifestResourceNames() | Where-Object { $_.EndsWith('.Actions.cfg') }
 $cfg=[IO.StreamReader]::new($asm.GetManifestResourceStream($name)).ReadToEnd()
 if($cfg -notmatch '(?s)extrudewall\s*\{[^}]*default = 196677;'){throw 'Missing shortcut'}
@@ -99,3 +102,7 @@ foreach($text in 'room','resize 64 32','lift 80 256 -10','loop 192 256 4','stair
  if(!$rejected){throw "Unexpected command accepted $text"}
 }
 '18 command checks passed'
+if($cfg -notmatch '(?s)isolateorbit\s*\{[^}]*default = 196681;'){throw 'Missing ISO shortcut'}
+$camera=$asm.GetType('CodeImp.DoomBuilder.BuilderModes.IsoCamera',$true)
+if($camera::Check() -ne 800){throw 'Camera projection suite did not finish'}
+'800 orbit, pan, zoom and picking checks passed'

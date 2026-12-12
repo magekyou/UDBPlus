@@ -473,6 +473,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		// This highlights a new item
 		private void Highlight(Sector s)
 		{
+			if(BuilderPlug.Me.OutsideOrbit(s)) s=null;
 			// Often we can get away by simply undrawing the previous
 			// highlight and drawing the new highlight. But if associations
 			// are or were drawn we need to redraw the entire display.

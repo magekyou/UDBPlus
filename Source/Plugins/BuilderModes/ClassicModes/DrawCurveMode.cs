@@ -30,6 +30,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 		private readonly HintLabel hintlabel;
 		private Curve curve;
+		internal override Vector2D[] OrbitPreview()
+		{
+			return points.Count>0 && curve!=null && curve.Shape!=null ? curve.Shape.ToArray() : base.OrbitPreview();
+		}
 		private int segmentlength;
 		private const int MIN_SEGMENT_LENGTH = 16;
 		private const int MAX_SEGMENT_LENGTH = 4096; //just some arbitrary number

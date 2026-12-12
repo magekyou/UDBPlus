@@ -239,6 +239,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			renderer.Present();
 		}
 
+		internal override Vector2D[] OrbitPreview()
+		{
+			if(points.Count!=1) return base.OrbitPreview();
+			var shape=GetShape(start,end);
+			for(int i=0;i<shape.Length;i++) shape[i]=shape[i].GetRotated(General.Map.Grid.GridRotate);
+			return shape;
+		}
+
 		protected virtual Vector2D[] GetShape(Vector2D pStart, Vector2D pEnd) 
 		{
 			//no shape

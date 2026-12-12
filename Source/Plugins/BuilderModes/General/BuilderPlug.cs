@@ -44,7 +44,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		public static readonly string CHANGEMAPELEMENTINDEX = "changemapelementindex";
 	}
 
-	public class BuilderPlug : Plug
+	public partial class BuilderPlug : Plug
 	{
 		#region ================== API Declarations
 
@@ -255,6 +255,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 			//mxd
 			General.Actions.BindMethods(this);
+			InitOrbit();
 
 			// Register toasts
 			General.ToastManager.RegisterToast(ToastMessages.VISUALSLOPING, "Visual sloping", "Toasts related to visual sloping");
@@ -268,6 +269,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(!IsDisposed)
 			{
 				// Clean up
+				EndOrbit(false);
+				if(isoButton!=null) { General.Interface.RemoveButton(isoButton); isoButton.Dispose(); isoButton=null; }
 				General.Interface.RemoveDocker(undoredodocker);
 
 				undoredopanel.Dispose();
@@ -492,6 +495,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		public override bool OnModeChange(EditMode oldmode, EditMode newmode)
 		{
 			// Show the correct menu for the new mode
+			if(!(newmode is BaseClassicMode)) EndOrbit(false);
 			menusform.ShowEditingModeMenu(newmode);
 			
 			return base.OnModeChange(oldmode, newmode);
@@ -552,6 +556,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		//mxd
 		public override void OnMapCloseBegin()
 		{
+			EndOrbit(false);
 			drawingOverridesPanel.Terminate();
 			General.Interface.RemoveDocker(drawingOverridesDocker);
 		}

@@ -31,6 +31,39 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			var wall=target.picked as VisualGeometry;
 			var side=wall==null ? null : wall.Sidedef;
+			WallCommands.Run(side,GetHitPosition(),options,repeat,ref lastBlock,ClearSelection,ResourcesReloaded);
+		}
+	}
+
+	public partial class LinedefsMode
+	{
+		private BlockPlan lastWall;
+		[BeginAction("blockoutwall")]
+		private void OrbitBuild() { BuildLine(true,null); }
+		[BeginAction("extrudewall")]
+		private void OrbitExtend() { BuildLine(false,null); }
+		[BeginAction("repeatblock")]
+		private void OrbitRepeat()
+		{
+			if(lastWall!=null) BuildLine(false,lastWall);
+			else General.Interface.DisplayStatus(StatusType.Warning,"Build from a line first.");
+		}
+		private void BuildLine(bool options,BlockPlan repeat)
+		{
+			var line=highlighted;
+			if(line==null || line.IsDisposed || BuilderPlug.Me.OutsideOrbit(line))
+			{
+				General.Interface.DisplayStatus(StatusType.Warning,"Hover a one-sided linedef first."); return;
+			}
+			WallCommands.Run(line.Front,MouseMapPos,options,repeat,ref lastWall,General.Map.Map.ClearAllSelected,OnScriptRunEnd);
+		}
+	}
+
+	internal static class WallCommands
+	{
+		internal static void Run(Sidedef side,Vector2D position,bool options,BlockPlan repeat,ref BlockPlan lastBlock,
+			System.Action clear,System.Action refresh)
+		{
 			if(side==null || side.IsDisposed || !side.IsFront || side.Other!=null || side.Line.Action!=0 ||
 				side.Line.Tags.Any(t=>t!=0) || side.Sector.Tags.Any(t=>t!=0) || side.Sector.Effect!=0 ||
 				side.Sector.FloorSlope.GetLengthSq()>0 || side.Sector.CeilSlope.GetLengthSq()>0 ||
@@ -40,7 +73,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				General.Interface.DisplayStatus(StatusType.Warning,"Aim at a plain exterior wall at least 32 wide with 64 headroom in a flat untagged sector.");
 				return;
 			}
-			var builder=new WallBuilder(side,GetHitPosition());
+			var builder=new WallBuilder(side,position);
 			BlockPlan plan;
 			string command=null;
 			int grid=Math.Max(1,General.Map.Grid.GridSize);
@@ -65,7 +98,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(plan==null || side.IsDisposed) return;
 			string problem=builder.Validate(plan);
 			if(problem!=null) { General.Interface.DisplayStatus(StatusType.Warning,problem); return; }
-			ClearSelection();
+			clear();
 
 			General.Map.UndoRedo.CreateUndo("UDBPlus "+plan.Kind);
 			try
@@ -80,11 +113,11 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			{
 				General.Map.UndoRedo.WithdrawUndo();
 
-				ResourcesReloaded();
+				refresh();
 				General.Interface.DisplayStatus(StatusType.Warning,"Construction reverted. "+ex.Message);
 				return;
 			}
-			ResourcesReloaded();
+			refresh();
 			lastBlock=plan;
 			if(command!=null) BlockWindow.Remember(command);
 			General.Interface.DisplayStatus(StatusType.Action,plan.Kind+" built, "+plan.Depth+" units deep.");

@@ -52,6 +52,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 		// Drawing
 		private readonly List<DrawnVertex[]> gridpoints;
+		internal List<Vector2D[]> OrbitGrid {get;private set;}
 		private HintLabel hintlabel;
 		
 		private int width;
@@ -215,6 +216,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 			curp.pos = curp.pos.GetRotated(-General.Map.Grid.GridRotate);
 
+			OrbitGrid=null;
 			// Render drawing lines
 			if(renderer.StartOverlay(true)) 
 			{
@@ -235,6 +237,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 							shape[i] = shape[i].GetRotated(General.Map.Grid.GridRotate);
 					}
 
+					OrbitGrid=shapes;
 					// Render guidelines
 					if(showguidelines)
 						RenderGuidelines(startrotated, endrotated, General.Colors.Guideline.WithAlpha(80), -General.Map.Grid.GridRotate);
