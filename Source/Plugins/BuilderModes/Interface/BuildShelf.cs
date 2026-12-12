@@ -324,6 +324,51 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			note.Text="Position the copy and confirm. Move last reopens the latest placement before other edits.";
 		}
 
+		// Keep the selected footprint separate from the neighbors that happen to
+		// touch it. Only an explicitly chosen host can participate in the merge.
+		internal static List<Sector> FillCandidates(HashSet<Sector> rooms,List<Sidedef> edges)
+		{
+			var neighbors=edges.Where(sd=>sd.Other!=null).GroupBy(sd=>sd.Other.Sector);
+			return neighbors.Where(group=>
+				group.Key.Sidedefs.Any(sd=>sd.Other==null || !rooms.Contains(sd.Other.Sector)) &&
+				!group.Any(sd=>sd.Line.Action!=0 || sd.Line.Tags.Any(t=>t!=0)))
+				.OrderByDescending(group=>group.Sum(sd=>sd.Line.Length))
+				.ThenBy(group=>group.Key.Index).Select(group=>group.Key).ToList();
+		}
+
+		private bool ChooseFootprint(int count,int neighbors,bool enclosed,List<Sector> hosts,bool triggers,out Sector host)
+		{
+			host=null;
+			using(var dialog=new Form {Text="Lift selected sectors",StartPosition=FormStartPosition.CenterParent,
+				FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,
+				ShowInTaskbar=false,ClientSize=new Size(484,228),AutoScaleMode=AutoScaleMode.Font})
+			{
+				var header=new Label {Left=16,Top=15,Width=450,Height=38,
+					Text="Moving "+count+" sector"+(count==1?"":"s")+" beside "+neighbors+" neighboring sector"+(neighbors==1?"":"s")+".\r\nWhat should happen to the old footprint?"};
+				var choices=new ComboBox {Left=16,Top=55,Width=450,DropDownStyle=ComboBoxStyle.DropDownList};
+				choices.Items.Add("Leave empty and close the exposed walls");
+				foreach(var s in hosts)
+					choices.Items.Add("Extend sector "+s.Index+"    /    Floor "+s.FloorHeight+"    Ceiling "+s.CeilHeight+"    /    "+s.FloorTexture);
+				var detail=new Label {Left=16,Top=89,Width=452,Height=47};
+				choices.SelectedIndexChanged+=(sender,args)=>{
+					detail.Text=choices.SelectedIndex==0
+						?"No surrounding rooms will be joined. The old footprint becomes empty space."
+						:"Only the chosen room expands. Its heights, textures, tags and effects extend into the footprint.";
+					if(triggers) detail.Text+=" Check triggers after placement.";
+				};
+				choices.SelectedIndex=enclosed && hosts.Count>0?1:0;
+				var noteLabel=new Label {Left=16,Top=138,Width=452,Height=42,
+					Text="A snapshot is saved first. If you cancel placement, undo once to restore the original."};
+				var ok=new Button {Text="Lift",Left=270,Top=186,Width=94,Height=28,DialogResult=DialogResult.OK};
+				var cancel=new Button {Text="Cancel",Left=372,Top=186,Width=94,Height=28,DialogResult=DialogResult.Cancel};
+				dialog.Controls.AddRange(new Control[]{header,choices,detail,noteLabel,ok,cancel});
+				dialog.AcceptButton=ok;dialog.CancelButton=cancel;
+				if(dialog.ShowDialog(this)!=DialogResult.OK) return false;
+				if(choices.SelectedIndex>0) host=hosts[choices.SelectedIndex-1];
+				return true;
+			}
+		}
+
 		private void Lift()
 		{
 			var rooms=Selected();
@@ -341,21 +386,22 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(connected.Count!=rooms.Count) throw new InvalidOperationException("Lift one connected group at a time.");
 			var mode=(SectorsMode)General.Editing.Mode;
 			var boundary=rooms.SelectMany(s=>s.Sidedefs).Where(sd=>sd.Other==null || !rooms.Contains(sd.Other.Sector)).ToList();
-			var neighbors=boundary.Where(sd=>sd.Other!=null).Select(sd=>sd.Other.Sector).Distinct().ToList();
+			if(boundary.Count==0) throw new InvalidOperationException("The selected sectors have no outer boundary.");
 			bool enclosed=boundary.All(sd=>sd.Other!=null);
-			if(boundary.Count==0 || neighbors.Count>1 || (enclosed && (neighbors.Count!=1 ||
-				!neighbors[0].Sidedefs.Any(sd=>sd.Other==null || !rooms.Contains(sd.Other.Sector)))))
-				throw new InvalidOperationException("Ambiguous surrounding geometry. Use Save new and Place copy instead.");
-			if(enclosed && rooms.SelectMany(s=>s.Sidedefs).Any(sd=>sd.Line.Action!=0 || sd.Line.Tags.Any(t=>t!=0)))
-				throw new InvalidOperationException("Lifting would remove a trigger. Use Save new instead.");
+			int neighbors=boundary.Where(sd=>sd.Other!=null).Select(sd=>sd.Other.Sector).Distinct().Count();
+			bool triggers=rooms.SelectMany(s=>s.Sidedefs).Any(sd=>sd.Line.Action!=0 || sd.Line.Tags.Any(t=>t!=0));
+			var hosts=FillCandidates(rooms,boundary);
+			Sector host;
+			if(!ChooseFootprint(rooms.Count,neighbors,enclosed,hosts,triggers,out host)) return;
 			var things=General.Map.Map.GetSelectedThings(true).Where(t=>rooms.Any(s=>s.Intersect(t.Position))).ToArray();
-			string action=enclosed?"Fill the old footprint with the surrounding sector":"Leave the old footprint empty";
-			if(MessageBox.Show(this,action+" and start placing an independent copy? A new snapshot will be saved. If you cancel placement, undo once to restore the original.","Lift "+rooms.Count+" sectors",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
 			var item=Save(null,rooms);
-			if(enclosed)
+			if(host!=null)
 			{
-				SetSelection(new[]{neighbors[0]}.Concat(rooms));
+				// Capture the surviving lines before UDB disposes the merged sides.
+				var seams=boundary.Where(sd=>sd.Other==null || sd.Other.Sector!=host).Select(sd=>sd.Line).Distinct().ToArray();
+				SetSelection(new[]{host}.Concat(rooms));
 				mode.MergeSectors();
+				BoundaryRepair.Fill(seams.Where(l=>!l.IsDisposed).SelectMany(l=>new[]{l.Front,l.Back}));
 			}
 			else
 			{
