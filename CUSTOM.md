@@ -1,35 +1,52 @@
-# UDBPlus • visual construction preview
+# UDBPlus • rapid layout tools
 
-Start **Start-UDBPlus.cmd** from the checkout. It launches the Build folder in portable mode so the editor can keep preferences alongside this build. Configure your game resources in that copy. Decline upstream updater prompts to keep the custom plugin. Test on a disposable map first.
+Run **Start-UDBPlus.cmd** in the checkout. This starts the Build copy with UDB portable mode. Configure Doom II resources and the GZDoom executable in this copy. Skip upstream updater prompts to keep the custom plugin. Work on disposable maps while evaluating this preview.
 
-## Try the arena in three operations
+## First run
 
-1. Make a GZDoom Doom UDMF map with Doom II resources. In **Sectors Mode**, point into empty space and press **Ctrl+Shift+M**. The default diameter is 1,152 with 32 sides, 20 imps (type 3001) and 128 units of clear perimeter. Set count to zero for geometry only. Player 1 is optional and defaults on when absent. Review the preview and press Enter.
-2. In **Visual Mode**, aim at the middle of the western exterior wall. Press **Ctrl+Shift+B**. Choose **Lift + landing**, leave full width, set depth 320 and rise 128. Press Enter. The lift starts high. Use the entrance to lower it, board and wait. Use it from upstairs to return.
-3. Aim at the far end of the upper landing. Press **Ctrl+Shift+B** and choose **Three-room loop**, width 512 and depth 512. The layout widens behind a 32-unit entry door. Each pair of rooms has an opening. Playtest both routes in your source port.
+Open **Examples/Overlook.wad**, choose MAP01 and **GZDoom Doom UDMF** with Doom II resources. The example is a combat blockout with 20 imps, a clear perimeter, a west lift, an open balcony and a door leading to three connected rooms. It has no level exit. Use the center of the west opening to call the lift, board it and wait for it to return. Use the upper landing to call it from above.
 
-The landing is enclosed. Open a sightline separately if you want a balcony overlooking the arena. The 128-unit rise assumes 32 units per meter. The actor lane describes initial placement only.
+To create the same layout in a new map, enter **Sectors Mode**, point to empty space, press **Ctrl+Shift+M** and enable **West lift + open balcony + 3 rooms**. Press Enter. The layout uses your map textures, actor flags and ceiling defaults, so finishes and lighting may differ from the example. The 128-unit rise assumes 32 vertical units per meter. The movement lane is reserved at spawn. It does not predict how a fight will play.
+
+Point inside the arena and press **Ctrl+Shift+U**. Change 1152 to 1408 and press Enter. The arena expands, its actors spread out, and the wing moves with the rim while keeping its dimensions. Use Ctrl+Z to reverse the edit.
 
 ## Shortcuts
 
-| Mode | Default | Action |
+| Mode | Shortcut | Operation |
 | --- | --- | --- |
-| Sectors | Ctrl+Shift+M | Stamp Arena with actor type, count, seed and clear lane |
-| Visual | Ctrl+Shift+B | Build from Wall with a plan and section preview |
-| Visual | Ctrl+Shift+E | Extrude Wall into Room by four grid steps, minimum 32 |
-| Visual | Ctrl+Shift+T | Repeat Wall Construction at another compatible wall during the same Visual Mode session |
+| Sectors | Ctrl+Shift+M | Stamp Arena. Choose diameter, sides, thing type, count, lane, seed and optional player 1. Zero count creates empty geometry. |
+| Sectors | Ctrl+Shift+U | Resize Linked Arena. Use an even diameter on an intact UDBPlus UDMF stamp. |
+| Visual | Ctrl+Shift+B | Build from Wall. Aim at a plain exterior wall, choose a tool or type a command, check the plan and section, then press Enter. |
+| Visual | Ctrl+Shift+E | Extrude Wall into Room. Four grid steps, minimum 32 units. |
+| Visual | Ctrl+Shift+T | Repeat Wall Construction at another compatible wall in this Visual Mode session. |
+| 2D or Visual | Ctrl+F9 | UDB's built-in Test map from current position uses the cursor or camera. Requires a configured source port. |
 
-Rebind by action name in Preferences → Controls. Esc cancels previews. Each operation has one undo step. Narrow openings follow the aim point with a minimum margin of 8 units. Use full width if the map format cannot split a diagonal edge cleanly.
+Rebind actions in Preferences → Controls. Escape cancels the preview. Each build or resize has a single undo step.
 
-## Construction options
+## Build from Wall commands
 
-- Room or corridor, closed door with room, stairs with positive or negative rise, or a lift with an upper landing.
-- Chain connects 2–12 rooms. Hub connects 2–12 branches to a shared hall. Loop connects three rooms directly. Set width larger than the wall to add a short connector. A widened loop uses a door.
-- Push existing wall moves the end of a rectangular space outward. It requires two unbranched perpendicular returns. It does not regenerate attached rooms.
-- Doors and lifts require compatible ZDoom UDMF specials. Use ordinary untagged sectors with flat floors and ceilings. Avoid scripted geometry, special blocking flags and control sectors. Existing geometry inside the footprint blocks construction.
+The command box opens focused. Type a command or choose from the dropdown. The last eight successful commands are saved in plugin settings. Width and depth are map units. Use full for the aimed wall width. Narrower widths follow the aim point with an 8-unit safety margin at each end. A wider room, chain, hub or loop adds a short entrance. A widened loop includes an automatic door.
 
-## Build and verification
+| Command | What it builds |
+| --- | --- |
+| room full 256 | Full-width extension |
+| door 96 128 | A closed use door and a short room |
+| stairs 96 320 -128 | Descending stairs and a landing. Positive rise goes up. |
+| lift full 320 128 | Repeatable lift with an enclosed landing |
+| balcony full 240 128 | Central lift with open viewing areas to either side. Requires a wall at least 256 units wide. May raise the source ceiling for visibility. |
+| loop 640 512 | Three rooms each with direct access to both others |
+| chain 192 640 4 | Four rooms in sequence |
+| hub 640 384 4 | A hall with four branches |
+| resize full 64 | Push a rectangular end wall out by 64 units |
 
-Use Windows x64, PowerShell 7 with Roslyn and Windows tar. Run ./Build-Custom.ps1 followed by ./Test-Custom.ps1 in a fresh PowerShell process. The build uses a checksum-verified official R4350 release, recompiles BuilderModes and replaces the action definitions. Native binaries and other resources come from R4350. The upstream solution remains available for full builds.
+## Boundaries
 
-The window-free tests cover layout connectivity, clearance, geometry clipping and action packaging. They do not verify the interactive dialogs, runtime door and lift timing, or save/reload behavior. The development harness used for map checks is excluded from this build.
+- Use ordinary untagged sectors with flat floors and ceilings for wall building. Avoid scripted geometry, special blocking flags and control sectors. Doors and lifts require compatible ZDoom UDMF actions.
+- The resize tool uses user_udbp_ fields on the arena sector. It expects the stamped geometry to remain intact. Moving or splitting the outline, adding extensions or stripping these fields can disable it. It checks nearby geometry conservatively. Independent hand-built rooms are not automatically linked.
+- The sample is a separate UDMF export from the layout classes. It uses stock Doom II texture names and includes no game assets. Scripted tests cover geometry and connectivity. Interactive controls, save/reopen behavior, exit stability and in-game timing need playtesting.
+
+## Rebuild and check
+
+Use Windows x64 and PowerShell 7 with Roslyn and Windows tar. Run ./Build-Custom.ps1 then ./Test-Custom.ps1 in fresh PowerShell sessions. The build uses a checksum-verified official R4350 release, recompiles BuilderModes and embeds its modified action definitions. Native binaries and other resources come from R4350. The upstream solution remains available for a full source build.
+
+Run node Examples/verify.cjs to inspect the sample without launching UDB. To regenerate the sample in a fresh PowerShell 7 session, run ./Examples/Generate.ps1. The development harness is excluded from the product.

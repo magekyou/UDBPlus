@@ -9,20 +9,25 @@ namespace CodeImp.DoomBuilder.BuilderModes
 	{
 		internal readonly List<Point> Rim=new List<Point>();
 		internal readonly List<Point> Actors=new List<Point>();
-		internal readonly int Radius, Lane, ActorRadius;
-		internal ArenaPlan(int diameter,int sides,int count,int lane,int radius,int seed)
+		internal readonly int Radius, Lane, ActorRadius, West;
+		internal const int HalfDeck=160, DeckDepth=240, WingWidth=640, WingDepth=512;
+		internal ArenaPlan(int diameter,int sides,int count,int lane,int radius,int seed,bool wing=false)
 		{
 			Radius=diameter/2; Lane=lane; ActorRadius=radius;
 			if(Radius<128 || sides<4 || sides>128 || count<0 || count>256 || lane<0 || radius<0)
 				throw new ArgumentException("Invalid arena parameters.");
+			if(wing && (Radius<384 || sides<12)) throw new ArgumentException("Use diameter 768 or more and 12 or more sides for the wing.");
+			West=(int)Math.Round(Math.Sqrt(Math.Max(0,Radius*Radius-HalfDeck*HalfDeck)));
+			double arc=Math.PI-Math.Atan2(HalfDeck,West);
 			for(int i=0;i<sides;i++)
 			{
-				double angle=(0.5-i)*2*Math.PI/sides;
+				double angle=wing?arc*(1.0-2.0*i/(sides-1)):(0.5-i)*2*Math.PI/sides;
+				if(wing && (i==0 || i==sides-1)) { Rim.Add(new Point(-West,i==0?HalfDeck:-HalfDeck)); continue; }
 				Rim.Add(new Point((int)Math.Round(Radius*Math.Cos(angle)),(int)Math.Round(Radius*Math.Sin(angle))));
 			}
 			if(count==0) return;
 			// Conservative circle around each square actor, plus rounding clearance.
-			double limit=Radius*Math.Cos(Math.PI/sides)-lane-Math.Sqrt(2)*radius-3;
+			double limit=(wing?Math.Min(West,Radius*Math.Cos(arc/(sides-1))):Radius*Math.Cos(Math.PI/sides))-lane-Math.Sqrt(2)*radius-3;
 			if(limit<=0) throw new ArgumentException("Increase diameter or reduce the lane.");
 			var random=new Random(seed);
 			double phase=random.NextDouble()*2*Math.PI;
@@ -39,9 +44,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(Actors.Count<count) throw new ArgumentException("Only "+Actors.Count+" fit. Increase diameter or reduce count.");
 		}
 
-		public static int Verify(int diameter,int sides,int count,int lane,int radius,int seed)
+		public static int Verify(int diameter,int sides,int count,int lane,int radius,int seed,bool wing=false)
 		{
-			var plan=new ArenaPlan(diameter,sides,count,lane,radius,seed);
+			var plan=new ArenaPlan(diameter,sides,count,lane,radius,seed,wing);
 			for(int i=0;i<sides;i++)
 			{
 				var a=plan.Rim[i]; var b=plan.Rim[(i+1)%sides];

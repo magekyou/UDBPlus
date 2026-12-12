@@ -42,6 +42,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 			var builder=new WallBuilder(side,GetHitPosition());
 			BlockPlan plan;
+			string command=null;
 			int grid=Math.Max(1,General.Map.Grid.GridSize);
 			if(repeat!=null)
 			{
@@ -57,7 +58,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				using(var window=new BlockWindow(builder.Width,grid,side.Sector.CeilHeight-side.Sector.FloorHeight,builder.Validate))
 				{
 					if(window.ShowDialog(General.Interface)!=System.Windows.Forms.DialogResult.OK) return;
-					plan=window.Plan;
+					plan=window.Plan; command=window.Command;
 				}
 			}
 			else plan=new BlockPlan(BuildKind.Room,builder.Width,Math.Min(8192,Math.Max(32,grid*4)),0,3);
@@ -85,6 +86,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 			ResourcesReloaded();
 			lastBlock=plan;
+			if(command!=null) BlockWindow.Remember(command);
 			General.Interface.DisplayStatus(StatusType.Action,plan.Kind+" built, "+plan.Depth+" units deep.");
 		}
 	}
@@ -126,6 +128,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			var map=General.Map.Map;
 			var format=General.Map.FormatInterface;
 			int splits=plan.EntryWidth==Width?0:2;
+			bool balcony=plan.Kind==BuildKind.Balcony;
+			if(balcony && source.CeilHeight-source.FloorHeight<plan.Rise+96 &&
+				source.Sidedefs.Any(s=>s.Other!=null)) return "Raise the source ceiling first to avoid changing neighboring openings.";
 			if(plan.Kind!=BuildKind.Resize && (map.Sectors.Count>format.MaxSectors-plan.Cells.Count ||
 				map.Linedefs.Count>format.MaxLinedefs-(plan.Edges.Count-1+splits) ||
 				map.Sidedefs.Count>format.MaxSidedefs-(plan.Edges.Count+plan.Edges.Count(e=>e.Back>=0)+splits) ||
@@ -133,7 +138,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				return "Construction exceeds map format limits.";
 			if(plan.Moving)
 			{
-				bool lift=plan.Kind==BuildKind.Lift;
+				bool lift=plan.Kind==BuildKind.Lift || balcony;
 				int action=lift?62:12;
 				if(!General.Map.UDMF || !cfg.LinedefActions.ContainsKey(action) ||
 					!string.Equals(cfg.LinedefActions[action].Id,lift?"Plat_DownWaitUpStay":"Door_Raise",StringComparison.OrdinalIgnoreCase))
@@ -172,6 +177,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				var pos=Round(a+(b-a)*((point.X-plan.EntryX)/(double)plan.EntryWidth)+offset*(point.Y/(double)plan.Depth));
 				if(pos.x<cfg.LeftBoundary || pos.x>cfg.RightBoundary || pos.y<cfg.BottomBoundary || pos.y>cfg.TopBoundary)
 					return "The footprint extends outside map boundaries.";
+				if(balcony && point.Y==0 && Math.Abs((pos.x-origin.x)*axis.y-(pos.y-origin.y)*axis.x)>0.001)
+					return "Use a grid-aligned wall for a balcony in this format.";
 				positions.Add(point,pos);
 			}
 			var box=new ExtrusionBox(a.x,a.y,b.x,b.y,offset.x,offset.y);
@@ -213,17 +220,30 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				entrance=Need(wall.Split(Need(map.CreateVertex(a))));
 			}
 			var vertices=new Dictionary<Point,Vertex>();
+			var openings=new Dictionary<int,Linedef>();
+			var segment=entrance;
+			openings[plan.EntryX]=segment;
+			vertices[new Point(plan.EntryX,0)]=entrance.Start;
+			vertices[new Point(plan.EntryX+plan.EntryWidth,0)]=entrance.End;
+			foreach(var p in positions.Keys.Where(p=>p.Y==0 && p.X>plan.EntryX && p.X<plan.EntryX+plan.EntryWidth).OrderBy(p=>p.X))
+			{
+				var cut=Need(map.CreateVertex(positions[p]));
+				segment=Need(segment.Split(cut));
+				vertices[p]=cut;
+				openings[p.X]=segment;
+			}
 			foreach(var item in positions)
 			{
 				var p=item.Key;
-				vertices[p]=p.Y!=0?Need(map.CreateVertex(item.Value)):p.X==plan.EntryX?entrance.Start:entrance.End;
+				if(p.Y!=0) vertices[p]=Need(map.CreateVertex(item.Value));
 			}
+			if(plan.Kind==BuildKind.Balcony) source.CeilHeight=Math.Max(source.CeilHeight,source.FloorHeight+plan.Rise+96);
 			var rooms=new List<Sector>();
 			foreach(var c in plan.Cells)
 			{
 				var room=Need(map.CreateSector());
 				room.FloorHeight=source.FloorHeight+c.Floor;
-				room.CeilHeight=c.Type==CellKind.Door?room.FloorHeight:source.CeilHeight+c.Floor;
+				room.CeilHeight=c.Type==CellKind.Door?room.FloorHeight:plan.Kind==BuildKind.Balcony?source.CeilHeight:source.CeilHeight+c.Floor;
 				room.SetFloorTexture(source.FloorTexture); room.SetCeilTexture(source.CeilTexture);
 				room.Brightness=source.Brightness;
 				if(c.Type==CellKind.Lift || c.Type==CellKind.Door) room.Tag=tag;
@@ -232,8 +252,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			foreach(var edge in plan.Edges)
 			{
 				bool entry=edge.A.Y==0 && edge.B.Y==0;
-				var line=entry?entrance:Need(map.CreateLinedef(vertices[edge.A],vertices[edge.B]));
-				var front=entry?entrance.Front:Need(map.CreateSidedef(line,true,rooms[edge.Front]));
+				var line=entry?openings[Math.Min(edge.A.X,edge.B.X)]:Need(map.CreateLinedef(vertices[edge.A],vertices[edge.B]));
+				var front=entry?line.Front:Need(map.CreateSidedef(line,true,rooms[edge.Front]));
 				int back=entry?edge.Front:edge.Back;
 				if(back<0)
 				{

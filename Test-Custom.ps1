@@ -63,7 +63,7 @@ foreach($width in 96,112,128,256){
 $arena=$asm.GetType('CodeImp.DoomBuilder.BuilderModes.ArenaPlan',$true)
 foreach($sides in 8,16,24,32,48,64){
  foreach($seed in 1..20){
- if($arena::Verify(1152,$sides,20,128,20,$seed) -ne 20){throw 'Bad actor count'}
+ if($arena::Verify(1152,$sides,20,128,20,$seed,$false) -ne 20){throw 'Bad actor count'}
  }
 }
 '120 arena placement checks passed'
@@ -75,3 +75,27 @@ foreach($invalid in @(@('Lift',64,64,128,3,64),@('Stairs',64,96,128,3,64),@('Hub
  if(!$rejected){throw "Accepted invalid layout $invalid"}
 }
 '4 invalid layouts rejected'
+if($cfg -notmatch '(?s)resizearena\s*\{[^}]*default = 196693;'){throw 'Missing resize shortcut'}
+if($plan::Check('Balcony',320,240,128,3,320) -ne '4/5'){throw 'Balcony graph'}
+$outline=$asm.GetType('CodeImp.DoomBuilder.BuilderModes.ArenaOutline',$true)
+foreach($n in 12,16,24,32,48,64,96,128){
+ foreach($d in 384,512,576,704,1024,2048,4096){
+  if($outline::Verify(576,$d,$n) -le $n){throw 'Wing lost'}
+  if($arena::Verify(2*$d,$n,20,128,20,12,$true) -ne 20){throw 'Stamp failed'}
+ }
+}
+'113 balcony, wing and resize checks passed'
+$recipe=$asm.GetType("CodeImp.DoomBuilder.BuilderModes.BlockRecipe",$true)
+foreach($case in @(
+ @('room full 256',320,'1/0'),@('door 96 128',192,'2/1'),@('stairs 96 320 +128',128,'9/8'),
+ @('stairs 96 320 -128',128,'9/8'),@('lift full 320 128',112,'2/1'),@('balcony full 240 128',320,'4/5'),
+ @('loop 640 512',320,'7/7'),@('chain 192 640 4',320,'7/6'),@('hub 640 384 4',640,'9/8'),@('resize full 64',128,'1/0')
+)){
+ if($recipe::Check($case[0],$case[1]) -ne $case[2]){throw "Command failed $case"}
+}
+foreach($text in 'room','resize 64 32','lift 80 256 -10','loop 192 256 4','stairs full 10 300','99 full 256','room full invalid','hub 640 384 9000'){
+ $rejected=$false
+ try{$null=$recipe::Check($text,320)}catch{if($_.Exception.GetBaseException() -is [ArgumentException]){$rejected=$true}else{throw}}
+ if(!$rejected){throw "Unexpected command accepted $text"}
+}
+'18 command checks passed'

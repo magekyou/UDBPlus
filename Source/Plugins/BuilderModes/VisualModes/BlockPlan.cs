@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace CodeImp.DoomBuilder.BuilderModes
 {
-	internal enum BuildKind { Room, Door, Stairs, Lift, Chain, Loop, Hub, Resize }
+	internal enum BuildKind { Room, Door, Stairs, Lift, Chain, Loop, Hub, Resize, Balcony }
 	internal enum CellKind { Room, Passage, Door, Lift, Step, Landing }
 
 	internal sealed class BlockCell
@@ -29,7 +29,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		internal readonly BuildKind Kind;
 		internal readonly int Rise, EntryWidth, EntryX, Neck;
 		internal bool HasDoor { get { return Kind==BuildKind.Door || (Kind==BuildKind.Loop && Neck>0); } }
-		internal bool Moving { get { return HasDoor || Kind == BuildKind.Lift; } }
+		internal bool Moving { get { return HasDoor || Kind == BuildKind.Lift || Kind == BuildKind.Balcony; } }
 
 		private void Add(int x, int y, int w, int d, CellKind type = CellKind.Room, int floor = 0)
 		{
@@ -64,6 +64,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					if(w < 48 || d < 96) throw new ArgumentException("Door needs 48 width and 96 depth.");
 					Add(0,0,w,16,CellKind.Door);
 					Add(0,16,w,d-16); break;
+				case BuildKind.Balcony:
+					if(w<256 || d<224 || rise<32) throw new ArgumentException("Open balcony needs width 256, depth 224 and rise 32 or greater.");
+					int ledge=(w-112)/2;
+					Add(ledge,0,112,112,CellKind.Lift,rise);
+					Add(0,0,ledge,112,CellKind.Landing,rise);
+					Add(ledge+112,0,w-ledge-112,112,CellKind.Landing,rise);
+					Add(0,112,w,d-112,CellKind.Landing,rise);
+					break;
 				case BuildKind.Lift:
 					if(w < 64 || d < 160 || rise < 8) throw new ArgumentException("Lift needs 64 width, 160 depth and a positive rise.");
 					int platform = Math.Min(d-64,Math.Max(96,w));
@@ -157,7 +165,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				if(seen.Contains(e.Back)) seen.Add(e.Front);
 				if(Math.Abs(p.Cells[e.Front].Floor-p.Cells[e.Back].Floor)>16) throw new Exception("Unreachable step");
 			}
-			if(seen.Count!=p.Cells.Count || p.Edges.Count(e=>e.A.Y==0 && e.B.Y==0)!=1) throw new Exception("Disconnected block");
+			if(seen.Count!=p.Cells.Count || p.Edges.Count(e=>e.A.Y==0 && e.B.Y==0)!=(p.Kind==BuildKind.Balcony?3:1)) throw new Exception("Disconnected block");
 			return p.Cells.Count + "/" + p.Edges.Count(e=>e.Back>=0);
 		}
 	}

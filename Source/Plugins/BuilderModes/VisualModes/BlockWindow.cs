@@ -7,6 +7,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 {
 	internal sealed class BlockWindow : Form
 	{
+		private readonly ComboBox command=new ComboBox();
+		private bool parsing;
 		private readonly ComboBox type = new ComboBox();
 		private readonly NumericUpDown width, depth, rise, count;
 		private readonly Panel preview = new Panel();
@@ -14,6 +16,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private readonly Button apply = new Button();
 		private readonly Func<BlockPlan,string> validate;
 		internal BlockPlan Plan;
+		internal string Command { get { return command.Text.Trim().ToLowerInvariant(); } }
 		private readonly int wall;
 		private readonly int headroom;
 		private static readonly Color mint=Color.FromArgb(98,230,192);
@@ -28,10 +31,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			BackColor=Color.FromArgb(23,36,50); ForeColor=Color.White;
 			FormBorderStyle=FormBorderStyle.FixedDialog; StartPosition=FormStartPosition.CenterParent;
 			MinimizeBox=false; MaximizeBox=false; ShowInTaskbar=false;
-			ClientSize=new Size(782,486);
+			ClientSize=new Size(782,533);
 			Caption("CONSTRUCTION",20,16);
 			type.SetBounds(20,45,190,30); type.DropDownStyle=ComboBoxStyle.DropDownList;
-			type.Items.AddRange(new object[]{"Room / corridor","Door + room","Stairs + landing","Lift + landing","Room chain","Three-room loop","Hub + branches","Push existing wall"});
+			type.Items.AddRange(new object[]{"Room / corridor","Door + room","Stairs + landing","Lift + landing","Room chain","Three-room loop","Hub + branches","Push existing wall","Open balcony + lift"});
 			type.SelectedIndex=0; Controls.Add(type);
 			width=Number("Width (can exceed wall)",84,32,Math.Max(4096,wall),wall,grid);
 			depth=Number("Depth",146,16,8192,Math.Max(256,grid*4),grid);
@@ -43,13 +46,23 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			narrow.SetBounds(120,340,90,31); narrow.Click+=(s,e)=>width.Value=Math.Min(wall,96); Controls.Add(narrow);
 			preview.SetBounds(230,18,532,353); preview.BackColor=Color.FromArgb(13,23,33);
 			preview.Paint+=PaintPlan; Controls.Add(preview);
-			status.SetBounds(20,389,530,80); Controls.Add(status);
-			apply.Text="Build"; apply.SetBounds(660,414,102,38); apply.BackColor=mint;
+			status.SetBounds(20,445,525,77); Controls.Add(status);
+			apply.Text="Build"; apply.SetBounds(660,460,102,38); apply.BackColor=mint;
 			apply.FlatStyle=FlatStyle.Flat; apply.ForeColor=Color.Black; apply.DialogResult=DialogResult.OK;
 			Controls.Add(apply); AcceptButton=apply;
 			var cancel=new Button {Text="Cancel",DialogResult=DialogResult.Cancel,FlatStyle=FlatStyle.Flat};
-			cancel.SetBounds(554,414,94,38); Controls.Add(cancel); CancelButton=cancel;
+			cancel.SetBounds(554,460,94,38); Controls.Add(cancel); CancelButton=cancel;
+			Caption("COMMAND / RECENT",20,396);
+			command.SetBounds(230,392,532,29);
+			command.MaxLength=64;
+			command.Items.AddRange(General.Settings.ReadPluginSetting("udbp_recent","").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries)
+				.Concat(new[]{"room full 256","door 96 128","stairs 96 320 +128","lift full 320 128","balcony full 240 128","loop 640 512","chain 192 640 4","hub 640 384 4","resize full 64"}).Distinct().Cast<object>().ToArray());
+			Controls.Add(command);
+			command.TextUpdate+=(s,e)=>ReadCommand(command.Text);
+			command.SelectionChangeCommitted+=(s,e)=>ReadCommand(command.SelectedItem as string);
+			Shown+=(s,e)=>{command.Focus(); command.SelectAll();};
 			type.SelectedIndexChanged+=(s,e)=>{
+				if(parsing) return;
 				var k=(BuildKind)type.SelectedIndex;
 				if(k==BuildKind.Loop || k==BuildKind.Hub) width.Value=wall<384 ? 512:wall;
 				else if(width.Value>wall || k==BuildKind.Resize) width.Value=wall;
@@ -58,6 +71,31 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			};
 			foreach(var n in new[]{width,depth,rise,count}) n.ValueChanged+=(s,e)=>RefreshPlan();
 			RefreshPlan();
+		}
+
+		private void ReadCommand(string value)
+		{
+			if(parsing || value==null) return;
+			parsing=true;
+			try
+			{
+				var r=BlockRecipe.Parse(value,wall);
+				type.SelectedIndex=(int)r.Kind;
+				width.Value=r.Width; depth.Value=r.Depth; rise.Value=r.Rise; count.Value=r.Count;
+				RefreshPlan(true);
+			}
+			catch(ArgumentException ex)
+			{
+				apply.Enabled=false; Plan=null; status.ForeColor=amber; status.Text=ex.Message; preview.Invalidate();
+			}
+			finally { parsing=false; }
+		}
+
+		internal static void Remember(string text)
+		{
+			var items=new[]{text}.Concat(General.Settings.ReadPluginSetting("udbp_recent","").Split('|'))
+				.Where(s=>s.Length>0).Distinct().Take(8);
+			General.Settings.WritePluginSetting("udbp_recent",string.Join("|",items));
 		}
 
 		private void Caption(string text,int x,int y)
@@ -72,12 +110,15 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			n.SetBounds(20,y+23,190,28); Controls.Add(n); return n;
 		}
 
-		private void RefreshPlan()
+		private void RefreshPlan(bool typed=false)
 		{
+			if(parsing && !typed) return;
 			var k=(BuildKind)type.SelectedIndex;
 			width.Enabled=k!=BuildKind.Resize;
-			rise.Enabled=k==BuildKind.Stairs || k==BuildKind.Lift;
+			rise.Enabled=k==BuildKind.Stairs || k==BuildKind.Lift || k==BuildKind.Balcony;
 			count.Enabled=k==BuildKind.Chain || k==BuildKind.Hub;
+			if(!typed) command.Text=k.ToString().ToLowerInvariant()+" "+(!width.Enabled || width.Value==wall?"full":width.Value.ToString())+" "+depth.Value+
+				(rise.Enabled?" "+rise.Value:count.Enabled?" "+count.Value:"");
 			Plan=null;
 			try
 			{
@@ -87,7 +128,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				status.ForeColor=mint;
 				status.Text=(k==BuildKind.Resize ? "Move the wall outward without adding a sector." :
 					Plan.Cells.Count+" sectors   /   "+Plan.Width+" × "+Plan.Depth+" units   /   "+(Plan.Neck>0?(Plan.HasDoor?"automatic entry door":"widened room"):Plan.Width==wall?"full width":"near aim point"))+
-					"\r\n"+(Plan.Moving?"Repeatable Use from either approach.":"Enter to apply   ·   Esc to cancel   ·   One undo step");
+					"\r\n"+(k==BuildKind.Balcony?"Raises source ceiling if needed for the overlook.":Plan.Moving?"Repeatable Use from either approach.":"Enter to apply   ·   Esc to cancel   ·   One undo step");
 				apply.Enabled=true;
 			}
 			catch(ArgumentException ex) { status.ForeColor=amber; status.Text=ex.Message; apply.Enabled=false; }

@@ -234,6 +234,7 @@
     <Compile Include="ClassicModes\SectorsMode.cs" />
     <Compile Include="ClassicModes\ArenaStamp.cs" />
     <Compile Include="ClassicModes\ArenaPlan.cs" />
+    <Compile Include="ClassicModes\LinkedArena.cs" />
     <Compile Include="ClassicModes\ThingsMode.cs" />
     <Compile Include="ClassicModes\VerticesMode.cs" />
   </ItemGroup>
@@ -516,6 +517,7 @@
     <Compile Include="VisualModes\BaseVisualMode.cs" />
     <Compile Include="VisualModes\ExtrudeWall.cs" />
     <Compile Include="VisualModes\BlockPlan.cs" />
+    <Compile Include="VisualModes\BlockRecipe.cs" />
     <Compile Include="VisualModes\BlockWindow.cs" />
     <Compile Include="VisualModes\BaseVisualSector.cs" />
     <Compile Include="VisualModes\BaseVisualSlope.cs" />
