@@ -88,10 +88,40 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(old!=null) old.Stop(restore);
 		}
 
+		internal static readonly PixelColor BuildOutline=new PixelColor(255,202,151,255);
+		internal IEnumerable<Sidedef> EditingBoundary()
+		{
+			var rooms=EditingRooms;
+			if(rooms==null) yield break;
+			foreach(var sector in rooms)
+			{
+				if(sector.IsDisposed || OutsideOrbit(sector)) continue;
+				foreach(var side in sector.Sidedefs)
+					if(side.Other==null || !rooms.Contains(side.Other.Sector)) yield return side;
+			}
+		}
+
+		private void DrawBuildBoundary()
+		{
+			if(EditingRooms==null || General.Map==null || General.Editing.Mode.Attributes.Volatile) return;
+			var r=General.Map.Renderer2D;
+			if(!r.StartOverlay(false)) return;
+			try
+			{
+				foreach(var side in EditingBoundary())
+				{
+					var line=side.Line;
+					if(line.Length>0) r.RenderLine(line.Start.Position,line.End.Position,1.45f,BuildOutline,true);
+				}
+			}
+			finally {r.Finish();}
+		}
+
 		public override void OnPresentDisplayBegin()
 		{
 			base.OnPresentDisplayBegin();
-			if(iso==null || !(General.Editing.Mode is BaseClassicMode)) return;
+			if(!(General.Editing.Mode is BaseClassicMode)) return;
+			if(iso==null) {DrawBuildBoundary();return;}
 			try { iso.Render(); }
 			catch(Exception ex)
 			{

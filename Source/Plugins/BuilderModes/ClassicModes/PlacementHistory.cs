@@ -595,7 +595,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 		internal static PlacementHistory Begin(string name,IEnumerable<Sector> moved=null)
 		{
-			if(General.Map==null || (!Enabled && name!="Paste / build" && name!="Draw sector" && name!="Draw grid")) return null;
+			if(General.Map==null || (!Enabled && name!="Paste / build" && (Extend==null || (name!="Draw sector" && name!="Draw grid" && name!="Grid cells")))) return null;
 			try
 			{
 				if(moved!=null)

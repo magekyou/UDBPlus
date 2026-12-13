@@ -377,7 +377,27 @@ public class PlacementTest
         paste.Commit(paste.InsertedRooms(), true);
         var entry = new SavedBuild { Title = "Build 12", FileName = file + ".udbbuild" };
         entry.Track(paste.Result);
-        PlacementHistory.Extend = (edit, before, bounds, added) => entry.Extend(edit, before, bounds, added);
+        Need(!entry.Editing && !entry.Detached && entry.Resolve(), "placed copy starts finished");
+        var stopped = new SavedBuild { Title = "Finished" };
+        stopped.Track(new HashSet<Sector>(paste.Result));
+        var unlinked = new SavedBuild { Title = "Detached", FileName = file + ".detached" };
+        unlinked.Track(new HashSet<Sector>(paste.Result));
+        unlinked.Unlink();
+        try
+        {
+            unlinked.Write(new byte[] { 2, 3, 4 });
+            byte[] payload;
+            unlinked = SavedBuild.Read(unlinked.FileName, out payload, true);
+            Need(unlinked.Detached && !unlinked.Resolve() && payload.SequenceEqual(new byte[] { 2, 3, 4 }), "detach persists without losing prefab");
+        }
+        finally { File.Delete(file + ".detached"); }
+        entry.Editing = true;
+        PlacementHistory.Extend = (edit, before, bounds, added) =>
+        {
+            Need(!stopped.Extend(edit, before, bounds, added), "finished build cannot absorb a drawing");
+            Need(!unlinked.Extend(edit, before, bounds, added), "detached build cannot absorb a drawing");
+            entry.Extend(edit, before, bounds, added);
+        };
         for (int i = 0; i < 3; i++)
         {
             var draw = PlacementHistory.Begin("Draw sector");
@@ -393,6 +413,13 @@ public class PlacementTest
             }
             draw.Commit();
         }
+        entry.Editing = false;
+        Need(stopped.Count == 7 && entry.Count == 10, "only the editing build grew");
+        var afterFinish = PlacementHistory.Begin("Draw sector");
+        var later = Room(8450, 450, 24, copy);
+        afterFinish.Commit();
+        Need(!entry.Source.Contains(later) && entry.Count == 10, "finish stops subsequent cuts");
+        EraseRoom(later);
         var other = PlacementHistory.Begin("Draw sector");
         var external = Room(9800, 0, 64);
         other.Commit();
@@ -406,7 +433,7 @@ public class PlacementTest
             entry.Write(new byte[] { 1, 2, 3 });
             byte[] bytes;
             var restored = SavedBuild.Read(entry.FileName, out bytes, true);
-            Need(restored.Resolve() && restored.Source.SetEquals(entry.Source), "select in map after reload");
+            Need(!restored.Editing && restored.Resolve() && restored.Source.SetEquals(entry.Source), "select in map after reload");
             Need(bytes.Length == 3 && restored.Title == "Build 12", "build data");
             General.Map.IsChanged = false;
             PlacementHistory.Save();
@@ -632,6 +659,6 @@ public class PlacementTest
         DestructivePaste();
         General.Map.IsChanged = false;
         BudgetChecks(file);
-        return "Passed independent copy, three ellipse edits, group lift, legacy selection, link reload, destructive replacement, conflict, exact room recovery, budgets, compression, spill, migration, eviction, lazy reload, large records, shared wall, attached drag guard, associated Thing, nested lift, metadata, save/reopen, unrelated edits, build height, conflict, checksum and moved footprint";
+        return "Passed editing, finish, persistent detach, independent copy, three ellipse edits, group lift, legacy selection, link reload, destructive replacement, conflict, exact room recovery, budgets, compression, spill, migration, eviction, lazy reload, large records, shared wall, attached drag guard, associated Thing, nested lift, metadata, save/reopen, unrelated edits, build height, conflict, checksum and moved footprint";
     }
 }

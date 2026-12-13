@@ -23,6 +23,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			if(shelf!=null && General.Map!=null) shelf.LiftFromMap();
 		}
+		internal HashSet<Sector> EditingRooms {get{return shelf==null?null:shelf.EditedRooms;}}
+		internal void ShowEditState(string name)
+		{
+			if(buildsButton==null) return;
+			buildsButton.Text=name==null?"Builds":"Editing "+(name.Length>20?name.Substring(0,19)+"…":name);
+			buildsButton.Checked=name!=null;
+		}
+
 		private void InitBuilds()
 		{
 			PlacementHistory.Configure(General.Settings.ReadPluginSetting("historycount",PlacementHistory.DefaultCount),
@@ -68,6 +76,15 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 	internal sealed class SavedBuild
 	{
+		internal bool Editing {get;set;}
+		internal bool Detached {get; private set;}
+		internal void Unlink()
+		{
+			Editing=false; Detached=true;
+			Source=null;Things=null;Versions.Clear();
+			if(Keys==null) Keys=new HashSet<string>();
+			if(ActorKeys==null) ActorKeys=new string[0];
+		}
 		internal string FileName,Title;
 		internal int Count;
 		internal PointF[] Lines;
@@ -104,7 +121,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 		internal bool Extend(Placement edit,Dictionary<Sector,string> before,Dictionary<Sector,double[]> bounds,HashSet<Sector> added)
 		{
-			if(Source==null || Keys==null || Source.Any(s=>!before.ContainsKey(s))) return false;
+			if(!Editing || Detached || Source==null || Keys==null || Source.Any(s=>!before.ContainsKey(s))) return false;
 			var keys=new HashSet<string>(Source.Select(s=>before[s]));
 			if(!keys.Overlaps(edit.Before.Keys)) return false;
 			var next=new HashSet<Sector>(Source.Where(s=>!s.IsDisposed));
@@ -116,6 +133,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 		internal bool Resolve()
 		{
+			if(Detached) return false;
 			if(Source!=null && Source.Count>0 && Source.All(s=>!s.IsDisposed && s.Map==General.Map.Map)) return true;
 			if(!string.IsNullOrEmpty(Level) && Level!=MapKey) return false;
 			if(Keys!=null)
@@ -155,15 +173,15 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			using(var r=new BinaryReader(File.OpenRead(file)))
 			{
 				int version=r.ReadInt32();
-				if(version!=0x55444231 && version!=0x55444232) throw new InvalidDataException();
+				if(version!=0x55444231 && version!=0x55444232 && version!=0x55444233) throw new InvalidDataException();
 				var item=new SavedBuild {FileName=file,Title=r.ReadString(),Count=r.ReadInt32()};
 				int n=r.ReadInt32();
 				if(n<2 || n%2!=0 || n>2000000 || n*8L>r.BaseStream.Length-r.BaseStream.Position) throw new InvalidDataException();
 				item.Lines=new PointF[n];
 				for(int i=0;i<n;i++) item.Lines[i]=new PointF(r.ReadSingle(),r.ReadSingle());
-				if(version==0x55444232)
+				if(version==0x55444232 || version==0x55444233)
 				{
-					item.Level=r.ReadString();item.Keys=new HashSet<string>();
+					item.Detached=version==0x55444233;item.Level=r.ReadString();item.Keys=new HashSet<string>();
 					for(int i=RoomImage.Count(r,1000000);i>0;i--) item.Keys.Add(r.ReadString());
 					item.ActorKeys=new string[RoomImage.Count(r,1000000)];
 					for(int i=0;i<item.ActorKeys.Length;i++) item.ActorKeys[i]=r.ReadString();
@@ -179,7 +197,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			string temp=FileName+"."+Guid.NewGuid().ToString("N")+".tmp";
 			using(var w=new BinaryWriter(File.Create(temp)))
 			{
-				w.Write(Keys==null?0x55444231:0x55444232);w.Write(Title);w.Write(Count);w.Write(Lines.Length);
+				w.Write(Detached?0x55444233:Keys==null?0x55444231:0x55444232);w.Write(Title);w.Write(Count);w.Write(Lines.Length);
 				foreach(var p in Lines) {w.Write(p.X);w.Write(p.Y);}
 				if(Keys!=null)
 				{
@@ -205,37 +223,141 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private byte[] placed;
 		private string folder;
 
+		private readonly Label stateLabel=new Label {Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
+		private readonly Button startEdit=new Button {Text="Edit Build",Dock=DockStyle.Fill};
+		private readonly Button finishEdit=new Button {Text="Finish Build",Dock=DockStyle.Fill};
+		private readonly Button detach=new Button {Text="Detach",Dock=DockStyle.Fill};
+		private readonly List<Button> outsideEdit=new List<Button>();
+		private SavedBuild editing;
+		internal HashSet<Sector> EditedRooms {get{return editing==null?null:editing.Source;}}
+
+		private void RefreshState()
+		{
+			bool active=editing!=null;
+			bool detached=Current!=null && Current.Detached;
+			list.Enabled=!active;
+			startEdit.Enabled=!active && Current!=null && !detached;
+			finishEdit.Enabled=active;
+			detach.Enabled=!active && Current!=null && !detached;
+			foreach(var b in outsideEdit) b.Enabled=!active;
+			stateLabel.Text=active?"EDITING   "+editing.Title:Current==null?"SAVED BUILDS":detached?"DETACHED   ·   Prefab only":"FINISHED   ·   Auto-add off";
+			stateLabel.BackColor=active?Color.FromArgb(40,65,92):SystemColors.Control;
+			stateLabel.ForeColor=active?Color.FromArgb(127,234,255):SystemColors.ControlText;
+			BuilderPlug.Me.ShowEditState(active?editing.Title:null);
+		}
+
+		private void SetEdit(SavedBuild item)
+		{
+			if(editing!=null)
+			{
+				editing.Editing=false;
+				if(item==null && General.Map!=null && !BuilderPlug.Me.InOrbit && General.Editing.Mode is BaseClassicMode)
+				{
+					var r=General.Map.Renderer2D;
+					if(r.StartOverlay(true)) r.Finish();
+				}
+			}
+			editing=item;
+			if(editing!=null) editing.Editing=true;
+			PlacementHistory.Extend=null;
+			if(editing!=null) PlacementHistory.Extend=ExtendBuild;
+			RefreshState();
+		}
+
+		private void BeginEdit()
+		{
+			var item=RequireItem();
+			SelectSource(item);
+			if(!(General.Editing.Mode is SectorsMode)) return;
+			SetEdit(item);
+			note.Text="Drawing into the outlined rooms adds sectors. Finish Build saves the prefab and stops auto-add.";
+			General.Interface.RedrawDisplay();
+		}
+
+		private void EndEdit()
+		{
+			if(editing==null) return;
+			if(!Linked(editing))
+			{
+				if(MessageBox.Show(this,"The original sectors are no longer intact. End editing and keep the last saved prefab? Map changes will remain.",
+					"Finish Build",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
+				SetEdit(null);
+				note.Text="Editing ended. The saved prefab is unchanged.";
+			}
+			else
+			{
+				if(!(General.Editing.Mode is SectorsMode) && !General.Editing.ChangeMode(new SectorsMode())) return;
+				BuilderPlug.Me.RevealBuild(editing.Source);
+				var saved=Save(editing,new HashSet<Sector>(editing.Source),true);
+				SetEdit(null);
+				note.Text="Saved "+saved.Title+". New drawings stay separate.";
+			}
+			General.Interface.RedrawDisplay();
+		}
+
+		private void DetachBuild()
+		{
+			var item=RequireItem();
+			if(MessageBox.Show(this,"Detach "+item.Title+"? The map geometry stays in place and the saved prefab remains available for copies.",
+				"Detach build",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
+			byte[] data;
+			var stored=SavedBuild.Read(item.FileName,out data,true);
+			if(item.Source!=null && item.Source.All(s=>!s.IsDisposed)) {stored.Keys=new HashSet<string>(item.Source.Select(RoomImage.Shape));stored.Level=SavedBuild.MapKey;}
+			stored.Unlink();
+			stored.Write(data);
+			if(recent==item) {recent=null;ticket=null;placed=null;}
+			list.Items[list.Items.IndexOf(item)]=stored;
+			list.SelectedItem=stored;
+			General.Map.Map.ClearAllSelected();
+			if(General.Editing.Mode is SectorsMode) ((SectorsMode)General.Editing.Mode).RefreshCells();
+			RefreshState();
+			General.Interface.RedrawDisplay();
+			note.Text="Detached. Place copy creates a new linked build. Update can relink a selection.";
+		}
+
+		private bool DetachedSelection(HashSet<Sector> selected)
+		{
+			if(list.Items.Cast<SavedBuild>().Any(b=>b.Source!=null && b.Source.IsSupersetOf(selected))) return false;
+			var keys=selected.Select(RoomImage.Shape).ToArray();
+			return list.Items.Cast<SavedBuild>().Any(b=>b.Detached && b.Keys!=null &&
+				(string.IsNullOrEmpty(b.Level) || b.Level==SavedBuild.MapKey) && b.Keys.IsSupersetOf(keys));
+		}
+
 		internal BuildShelf()
 		{
 			Dock=DockStyle.Fill;AutoScroll=true;
-			var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=12,Padding=new Padding(5),MinimumSize=new Size(192,504)};
+			var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=13,Padding=new Padding(5),MinimumSize=new Size(210,537)};
 			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-			for(int i=0;i<12;i++) layout.RowStyles.Add(i==1?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,i==0?24:i==2?110:i==3?29:i==11?66:33));
-			AddWide(layout,new Label {Text="SAVED BUILDS",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0);
-			AddWide(layout,list,1);AddWide(layout,preview,2);AddWide(layout,title,3);
-			AddButton(layout,"Save new",0,4,()=>Save(null,Selected()));
-			AddButton(layout,"Update",1,4,UpdateBuild);
-			AddButton(layout,"+ Sectors",0,5,()=>Modify(true));
-			AddButton(layout,"− Sectors",1,5,()=>Modify(false));
-			AddButton(layout,"Select in map",0,6,()=>SelectSource(RequireItem()));
-			AddButton(layout,"Remove",1,6,Remove);
-			AddButton(layout,"Place copy",0,7,()=>Place(RequireItem(),false));
-			AddButton(layout,"Move last",1,7,()=>Place(RequireItem(),true));
+			for(int i=0;i<13;i++) layout.RowStyles.Add(i==2?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,i==0?24:i==3?110:i==4?29:i==12?66:33));
+			AddWide(layout,stateLabel,0);
+			startEdit.Click+=(s,e)=>Run(BeginEdit);
+			finishEdit.Click+=(s,e)=>Run(EndEdit);
+			detach.Click+=(s,e)=>Run(DetachBuild);
+			layout.Controls.Add(startEdit,0,1);layout.Controls.Add(finishEdit,1,1);
+			AddWide(layout,list,2);AddWide(layout,preview,3);AddWide(layout,title,4);
+			AddButton(layout,"Save new",0,5,()=>Save(null,Selected()),true);
+			AddButton(layout,"Update",1,5,UpdateBuild);
+			AddButton(layout,"+ Sectors",0,6,()=>Modify(true));
+			AddButton(layout,"− Sectors",1,6,()=>Modify(false));
+			AddButton(layout,"Select in map",0,7,()=>SelectSource(RequireItem()));
+			layout.Controls.Add(detach,1,7);
+			AddButton(layout,"Place copy",0,8,()=>Place(RequireItem(),false),true);
+			AddButton(layout,"Move last",1,8,()=>Place(RequireItem(),true),true);
 			var lift=new Button {Text="Lift selected sectors",Dock=DockStyle.Fill};
-			lift.Click+=(s,e)=>LiftFromMap();
-			AddWide(layout,lift,8);AddButton(layout,"History",0,9,ShowHistory);
+			lift.Click+=(s,e)=>LiftFromMap();outsideEdit.Add(lift);
+			AddWide(layout,lift,9);AddButton(layout,"History",0,10,ShowHistory,true);
 			var remember=new CheckBox{Text="Remember",Checked=PlacementHistory.Enabled,Dock=DockStyle.Fill};
 			remember.CheckedChanged+=(a,b)=>PlacementHistory.Enabled=remember.Checked;
-			layout.Controls.Add(remember,1,9);
-			var limits=new Button {Text="History settings...",Dock=DockStyle.Fill};
-			limits.Click+=(s,e)=>Run(HistorySettings);
-			AddWide(layout,limits,10);
-			AddWide(layout,note,11);Controls.Add(layout);
+			layout.Controls.Add(remember,1,10);
+			AddButton(layout,"History limits",0,11,HistorySettings);
+			AddButton(layout,"Remove",1,11,Remove,true);
+			AddWide(layout,note,12);Controls.Add(layout);
 			list.SelectedIndexChanged+=(s,e)=>{
 				var item=Current;
 				title.Text=item==null?"":item.Title;
+				RefreshState();
 				preview.Invalidate();
-				if(item!=null && item.Keys==null && General.Map!=null && General.Editing.Mode is SectorsMode)
+				if(item!=null && !item.Detached && item.Keys==null && General.Map!=null && General.Editing.Mode is SectorsMode)
 				{
 					try {item.Resolve();}
 					catch(Exception ex){note.Text=ex.GetBaseException().Message;}
@@ -249,9 +371,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			table.Controls.Add(control,0,row);table.SetColumnSpan(control,2);
 		}
-		private void AddButton(TableLayoutPanel table,string text,int col,int row,System.Action action)
+		private void AddButton(TableLayoutPanel table,string text,int col,int row,System.Action action,bool onlyWhenFinished=false)
 		{
 			var button=new Button {Text=text,Dock=DockStyle.Fill};
+			if(onlyWhenFinished) outsideEdit.Add(button);
 			button.Click+=(s,e)=>Run(action);table.Controls.Add(button,col,row);
 		}
 		private void Run(System.Action action)
@@ -271,14 +394,16 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 		internal void ClearMap()
 		{
-			PlacementHistory.Extend=null;ticket=null;recent=null;placed=null;list.Items.Clear();title.Clear();preview.Invalidate();
+			if(editing!=null) editing.Editing=false;
+			editing=null;PlacementHistory.Extend=null;RefreshState();
+			ticket=null;recent=null;placed=null;list.Items.Clear();title.Clear();preview.Invalidate();
 		}
 		internal void Open()
 		{
 			ClearMap();
 			try
 			{
-				PlacementHistory.Extend=ExtendBuild;
+				RefreshState();
 				var app=new DirectoryInfo(General.AppPath);
 				var root=app.Parent;
 				if(root!=null && root.Name=="GIT_Build") root=root.Parent;
@@ -304,7 +429,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			var active=SavedBuild.MapKey;
 			foreach(SavedBuild item in list.Items)
 			{
-				if(item.Keys==null || (!string.IsNullOrEmpty(item.Level) && item.Level!=active)) continue;
+				if(item.Detached || item.Keys==null || (!string.IsNullOrEmpty(item.Level) && item.Level!=active)) continue;
 				var match=new[]{item.Keys}.Concat(item.Versions).FirstOrDefault(set=>set.Count>0 &&
 					set.All(k=>live.ContainsKey(k) && live[k]!=null));
 				if(match==null)
@@ -355,6 +480,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 		private void SelectSource(SavedBuild item)
 		{
+			if(item.Detached) throw new InvalidOperationException("Detached prefab. Use Place copy or Update to relink.");
 			if(!Linked(item)) throw new InvalidOperationException("No exact match in this map. Use Place copy or select the full build and click Update to relink.");
 			BuilderPlug.Me.RevealBuild(item.Source);
 			if(!(General.Editing.Mode is SectorsMode)) General.Editing.ChangeMode(new SectorsMode());
@@ -429,10 +555,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private void ExtendBuild(Placement edit,Dictionary<Sector,string> before,Dictionary<Sector,double[]> bounds,HashSet<Sector> added)
 		{
 			if(added.Count==0) return;
-			var item=Current;
+			var item=editing;
 			if(item==null || !item.Extend(edit,before,bounds,added)) return;
 			list.Refresh();preview.Invalidate();
-			note.Text=item.Title+" now includes "+item.Count+" sectors. Click Update to save the edited prefab.";
+			note.Text=item.Title+" now includes "+item.Count+" sectors. Click Finish Build to save and stop.";
 		}
 		private void Modify(bool add)
 		{
@@ -488,6 +614,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if(previous==null) list.Items.Insert(0,item);
 			else list.Items[list.Items.IndexOf(previous)]=item;
 			list.SelectedItem=item;title.Text=item.Title;preview.Invalidate();
+			if(previous!=null && editing==previous) SetEdit(item); else RefreshState();
 			note.Text="Saved "+item.Count+" sectors. Placed copies stay independent.";
 			return item;
 		}
@@ -579,6 +706,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		internal void LiftFromMap()
 		{
 			Run(()=>{
+				if(editing!=null) throw new InvalidOperationException("Click Finish Build before lifting.");
 				var selected=Selected();
 				var linked=list.Items.Cast<SavedBuild>().Where(b=>b.Source!=null && b.Source.IsSupersetOf(selected) &&
 					b.Source.All(s=>!s.IsDisposed)).OrderByDescending(b=>b==Current).ThenBy(b=>b.Count).FirstOrDefault();
@@ -589,7 +717,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					if(answer==DialogResult.Cancel) return;
 					if(answer==DialogResult.Yes) {list.SelectedItem=linked;SelectSource(linked);}
 				}
-				else if(PlacementHistory.Enabled && linked==null)
+				else if(PlacementHistory.Enabled && linked==null && !DetachedSelection(selected))
 				{
 					var keys=new HashSet<string>(selected.Select(RoomImage.Shape));
 					var source=PlacementHistory.Entries.FirstOrDefault(e=>e.Built.IsSupersetOf(keys));
@@ -661,7 +789,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			// they are not already represented by a complete linked build.
 			var linked=list.Items.Cast<SavedBuild>().Where(item=>item.Resolve()).ToList();
 			var groups=linked.Select(item=>new HashSet<string>(item.Source.Select(RoomImage.Shape))).ToArray();
-			var available=PlacementHistory.Entries.Where(p=>p.Built.All(k=>live.ContainsKey(k) && live[k]!=null) &&
+			var detached=list.Items.Cast<SavedBuild>().Where(b=>b.Detached && b.Keys!=null &&
+				(string.IsNullOrEmpty(b.Level) || b.Level==SavedBuild.MapKey)).ToArray();
+			var available=PlacementHistory.Entries.Where(p=>!detached.Any(b=>b.Keys.IsSupersetOf(p.Built)) &&
+				p.Built.All(k=>live.ContainsKey(k) && live[k]!=null) &&
 				!groups.Any(set=>set.IsSupersetOf(p.Built))).ToArray();
 			if(available.Length==0 && linked.Count==0) throw new InvalidOperationException("No recorded placements with intact outlines. History starts with new edits.");
 			using(var dialog=new Form {Text="Placement history",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(500,374),
@@ -748,7 +879,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			var rooms=Selected();
 			if(rooms.Any(s=>s.IsDisposed)) throw new InvalidOperationException("Reselect the build before lifting.");
-			var record=PlacementHistory.Find(rooms);
+			var record=DetachedSelection(rooms)?null:PlacementHistory.Find(rooms);
 			var live=record==null?null:PlacementHistory.Live();
 			bool matches=record!=null && record.Matches(live);
 			bool latest=!matches && recent!=null && placed!=null && ticket!=null && General.Map.UndoRedo.NextUndo==ticket;

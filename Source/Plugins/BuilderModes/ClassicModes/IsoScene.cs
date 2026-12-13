@@ -464,6 +464,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 			Flush(current);
 
+			if(BuilderPlug.Me.EditingRooms!=null)
+			foreach(var side in BuilderPlug.Me.EditingBoundary())
+			{
+				var plane=roofs?Sector.GetCeilingPlane(side.Sector):Sector.GetFloorPlane(side.Sector);
+				var startPoint=side.Line.Start.Position;var endPoint=side.Line.End.Position;
+				Stroke(camera.Project(startPoint.x,startPoint.y,plane.GetZ(startPoint)),
+					camera.Project(endPoint.x,endPoint.y,plane.GetZ(endPoint)),5f,BuilderPlug.BuildOutline);
+			}
 			foreach(var outline in outlines)
 			{
 				var l=outline.Item3;
