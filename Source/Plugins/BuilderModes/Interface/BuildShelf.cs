@@ -25,6 +25,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 		private void InitBuilds()
 		{
+			PlacementHistory.Configure(General.Settings.ReadPluginSetting("historycount",PlacementHistory.DefaultCount),
+				General.Settings.ReadPluginSetting("historyrammb",PlacementHistory.DefaultRam),
+				General.Settings.ReadPluginSetting("historydiskmb",PlacementHistory.DefaultDisk));
 			shelf=new BuildShelf();
 			buildDocker=new Docker("builds","Builds",shelf);
 			buildsButton=new ToolStripButton("Builds") { DisplayStyle=ToolStripItemDisplayStyle.Text };
@@ -116,9 +119,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		internal BuildShelf()
 		{
 			Dock=DockStyle.Fill;AutoScroll=true;
-			var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=11,Padding=new Padding(5),MinimumSize=new Size(192,470)};
+			var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=12,Padding=new Padding(5),MinimumSize=new Size(192,504)};
 			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-			for(int i=0;i<11;i++) layout.RowStyles.Add(i==1?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,i==0?24:i==2?110:i==3?29:i==10?66:33));
+			for(int i=0;i<12;i++) layout.RowStyles.Add(i==1?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,i==0?24:i==2?110:i==3?29:i==11?66:33));
 			AddWide(layout,new Label {Text="SAVED BUILDS",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0);
 			AddWide(layout,list,1);AddWide(layout,preview,2);AddWide(layout,title,3);
 			AddButton(layout,"Save new",0,4,()=>Save(null,Selected()));
@@ -135,7 +138,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			var remember=new CheckBox{Text="Remember",Checked=PlacementHistory.Enabled,Dock=DockStyle.Fill};
 			remember.CheckedChanged+=(a,b)=>PlacementHistory.Enabled=remember.Checked;
 			layout.Controls.Add(remember,1,9);
-			AddWide(layout,note,10);Controls.Add(layout);
+			var limits=new Button {Text="History settings...",Dock=DockStyle.Fill};
+			limits.Click+=(s,e)=>Run(HistorySettings);
+			AddWide(layout,limits,10);
+			AddWide(layout,note,11);Controls.Add(layout);
 			list.SelectedIndexChanged+=(s,e)=>{ title.Text=Current==null?"":Current.Title;preview.Invalidate(); };
 			list.DoubleClick+=(s,e)=>Run(()=>Place(RequireItem(),false));
 			preview.Paint+=PaintPreview;
@@ -395,12 +401,56 @@ namespace CodeImp.DoomBuilder.BuilderModes
 								"Lift build",MessageBoxButtons.YesNoCancel);
 							if(answer==DialogResult.Cancel) return;
 							if(answer==DialogResult.Yes)
-								SelectSource(new SavedBuild {Source=new HashSet<Sector>(source.Built.Select(k=>live[k])),Things=source.FindActors()});
+								SelectSource(new SavedBuild {Source=new HashSet<Sector>(source.Built.Select(k=>live[k])),Things=PlacementHistory.Expand(source).FindActors()});
 						}
 					}
 				}
 				Lift();
 			});
+		}
+
+		private static NumericUpDown HistoryValue(Form form,string label,int y,int value,int max)
+		{
+			form.Controls.Add(new Label{Left=18,Top=y+4,Width=242,Height=23,Text=label});
+			var input=new NumericUpDown{Left=268,Top=y,Width=136,Minimum=1,Maximum=max,ThousandsSeparator=true,Value=value};
+			form.Controls.Add(input);
+			return input;
+		}
+		private void HistorySettings()
+		{
+			using(var form=new Form {Text="Placement history settings",StartPosition=FormStartPosition.CenterParent,
+				ClientSize=new Size(424,307),FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.Font,
+				MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false})
+			{
+				var count=HistoryValue(form,"Maximum placements",18,PlacementHistory.Limit,100000);
+				var ram=HistoryValue(form,"RAM cache (MB)",54,PlacementHistory.RamMB,65536);
+				var disk=HistoryValue(form,"Disk per map (MB)",90,PlacementHistory.DiskMB,1048576);
+				var total=PlacementHistory.Entries.Count();
+				form.Controls.Add(new Label{Left=18,Top=130,Width=390,Height=44,Text=string.Format(
+					"Current map   {0:N0} placements\r\n{1:N2} MB cached   /   {2:N2} MB compressed",total,
+					(double)PlacementHistory.CachedBytes/PlacementHistory.MiB,(double)PlacementHistory.DiskBytes/PlacementHistory.MiB)});
+				var info=new Label{Left=18,Top=180,Width=390,Height=65};
+				System.Action refresh=()=>{
+					int lost=total-PlacementHistory.Keep((int)count.Value,(int)disk.Value);
+					info.Text=lost>0?"Applying these limits drops the oldest "+lost+" placements on this map.":
+						"Older records move to disk when the cache fills. The oldest records expire at the count or disk limit. These settings apply to all maps in this editor.";
+				};
+				count.ValueChanged+=(s,e)=>refresh();disk.ValueChanged+=(s,e)=>refresh();refresh();
+				var reset=new Button{Text="Defaults",Left=18,Top=258,Width=96,Height=30};
+				reset.Click+=(s,e)=>{count.Value=PlacementHistory.DefaultCount;ram.Value=PlacementHistory.DefaultRam;disk.Value=PlacementHistory.DefaultDisk;};
+				var apply=new Button{Text="Apply",Left=208,Top=258,Width=94,Height=30,DialogResult=DialogResult.OK};
+				var cancel=new Button{Text="Cancel",Left=310,Top=258,Width=94,Height=30,DialogResult=DialogResult.Cancel};
+				form.Controls.AddRange(new Control[]{reset,info,apply,cancel});form.AcceptButton=apply;form.CancelButton=cancel;
+				if(form.ShowDialog(this)!=DialogResult.OK) return;
+				int lostCount=total-PlacementHistory.Keep((int)count.Value,(int)disk.Value);
+				if(lostCount>0 && MessageBox.Show(this,"Drop the oldest "+lostCount+" history records? This does not change map geometry.",
+					"Reduce placement history",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning)!=DialogResult.OK) return;
+				PlacementHistory.Configure((int)count.Value,(int)ram.Value,(int)disk.Value);
+				General.Settings.WritePluginSetting("historycount",PlacementHistory.Limit);
+				General.Settings.WritePluginSetting("historyrammb",PlacementHistory.RamMB);
+				General.Settings.WritePluginSetting("historydiskmb",PlacementHistory.DiskMB);
+				note.Text="History limits updated. The archive updates on map save.";
+			}
 		}
 
 		private void ShowHistory()
@@ -420,7 +470,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				var status=new Label{Left=14,Top=260,Width=470,Height=57};
 				rows.SelectedIndexChanged+=(a,b)=>{
 					if(rows.SelectedIndex<0) return;
-					var p=available[rows.SelectedIndex];
+					Placement p;
+					try { p=PlacementHistory.Expand(available[rows.SelectedIndex]); }
+					catch(Exception ex){status.Text="Cannot load placement. "+ex.Message;return;}
 					status.Text=p.Matches(live)?"Original footprint available. Select the build, then use Lift selected sectors to restore and reposition it."
 						:"Surrounding geometry has changed. Automatic restoration is unavailable. You can still select the build.";
 				};
@@ -432,7 +484,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				dialog.AcceptButton=pick;dialog.CancelButton=cancel;
 				var choice=dialog.ShowDialog(this);
 				if((choice!=DialogResult.OK && choice!=DialogResult.Yes) || rows.SelectedIndex<0) return;
-				var chosen=available[rows.SelectedIndex];
+				var chosen=PlacementHistory.Expand(available[rows.SelectedIndex]);
 				var selected=new HashSet<Sector>(chosen.Built.Select(k=>live[k]));
 				SelectSource(new SavedBuild {Source=selected,Things=chosen.FindActors()});
 				if(choice==DialogResult.Yes) Lift(); else note.Text="Selected "+chosen.Name+". Use Lift selected sectors to reposition.";

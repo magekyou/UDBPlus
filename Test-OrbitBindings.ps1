@@ -72,7 +72,7 @@ foreach($property in 'Writer','Manager'){
  $value=$bridge.GetProperty($property,[Reflection.BindingFlags]'Static,NonPublic').GetValue($null)
  if(!$value){throw "Unavailable UDB prefab API $property"}
 }
-foreach($name in 'BuildShelf','NativeBuild','SavedBuild','RoomImage','Placement','PlacementHistory'){
+foreach($name in 'BuildShelf','NativeBuild','SavedBuild','RoomImage','Placement','PlacementHistory','PlacementHistory+Slot'){
  $type=$plugin.GetType($ns+$name,$true)
  foreach($m in $type.GetMethods($methods)){
   if(!$m.IsAbstract -and !$m.ContainsGenericParameters){[Runtime.CompilerServices.RuntimeHelpers]::PrepareMethod($m.MethodHandle)}

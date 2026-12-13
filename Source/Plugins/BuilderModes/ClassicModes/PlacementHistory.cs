@@ -219,7 +219,12 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		internal readonly Dictionary<string,byte[]> Before=new Dictionary<string,byte[]>();
 		internal readonly Dictionary<string,string> After=new Dictionary<string,string>();
 		internal readonly HashSet<string> Built=new HashSet<string>();
-		internal long Size {get{return Before.Values.Sum(b=>(long)b.Length)+After.Count*160L+Actors.Count*128L;}}
+		internal long SerializedSize()
+		{
+			return PlacementHistory.Slot.StringBytes(Name)+13L+Actors.Sum(k=>PlacementHistory.Slot.StringBytes(k))+
+				Before.Sum(p=>PlacementHistory.Slot.StringBytes(p.Key)+4+p.Value.LongLength)+
+				After.Sum(p=>PlacementHistory.Slot.StringBytes(p.Key)+PlacementHistory.Slot.StringBytes(p.Value)+1);
+		}
 		public override string ToString(){return Name+"    ·    "+Built.Count+" sector"+(Built.Count==1?"":"s");}
 
 		internal void Write(BinaryWriter w)
@@ -236,7 +241,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			for(int n=RoomImage.Count(r,100000);n>0;n--) p.Actors.Add(r.ReadString());
 			for(int n=RoomImage.Count(r,100000);n>0;n--)
 			{
-				string key=r.ReadString();int length=RoomImage.Count(r,PlacementHistory.Budget);
+				string key=r.ReadString();int length=RoomImage.Count(r,int.MaxValue);
 				if(length>r.BaseStream.Length-r.BaseStream.Position) throw new InvalidDataException();
 				p.Before.Add(key,r.ReadBytes(length));
 			}
@@ -309,8 +314,169 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 	internal sealed class PlacementHistory
 	{
-		internal const int Budget=32*1024*1024;
-		private static readonly List<Placement> entries=new List<Placement>();
+		// Only the small outline index stays resident. Each entry has an independent
+		// deflate stream, so browsing the shelf never expands the entire archive.
+		internal sealed class Slot
+		{
+			internal readonly Placement Index=new Placement();
+			internal byte[] Cache;
+			internal int Length,RawLength;
+			internal long Offset;
+			internal string FilePath,Hash;
+			private FileStream spill;
+			internal long Bytes {get{return 8L+45+4+Index.Built.Count*45L+StringBytes(Index.Name)+Length;}}
+			internal static long StringBytes(string text)
+			{
+				int size=System.Text.Encoding.UTF8.GetByteCount(text);
+				long total=size+1L;
+				while(size>=128){total++;size>>=7;}
+				return total;
+			}
+			internal static Slot Pack(Placement item)
+			{
+				var slot=new Slot();
+				slot.Index.Name=item.Name;
+				slot.Index.Built.UnionWith(item.Built);
+				using(var buffer=new MemoryStream())
+				{
+					using(var zip=new System.IO.Compression.DeflateStream(buffer,System.IO.Compression.CompressionLevel.Fastest,true))
+					using(var writer=new BinaryWriter(zip))
+					{
+						item.Write(writer);
+					}
+					slot.Cache=buffer.ToArray();
+				}
+				slot.Length=slot.Cache.Length;
+				slot.RawLength=checked((int)item.SerializedSize());
+				slot.Hash=RoomImage.Digest(slot.Cache);
+				return slot;
+			}
+			internal void Release()
+			{
+				if(spill!=null) {spill.Dispose();spill=null;}
+			}
+			internal void Spill()
+			{
+				if(Cache==null) return;
+				if(FilePath==null)
+				{
+					string temp=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".udbplus-cache");
+					spill=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,4096,FileOptions.DeleteOnClose);
+					try {spill.Write(Cache,0,Cache.Length);spill.Flush();}
+					catch {Release();throw;}
+					FilePath=temp;Offset=0;
+				}
+				Cache=null;
+			}
+			internal byte[] Fetch()
+			{
+				if(Cache!=null) return Cache;
+				using(var r=new BinaryReader(spill??File.OpenRead(FilePath),System.Text.Encoding.UTF8,spill!=null))
+				{
+					r.BaseStream.Position=Offset;
+					byte[] data=r.ReadBytes(Length);
+					if(data.Length!=Length || RoomImage.Digest(data)!=Hash) throw new InvalidDataException("Placement data changed or was damaged.");
+					return data;
+				}
+			}
+			internal Placement Expand()
+			{
+				using(var zip=new System.IO.Compression.DeflateStream(new MemoryStream(Fetch(),false),System.IO.Compression.CompressionMode.Decompress))
+				using(var raw=new MemoryStream())
+				{
+					byte[] block=new byte[65536];
+					int n;
+					while((n=zip.Read(block,0,block.Length))>0)
+					{
+						if(raw.Length+n>RawLength) throw new InvalidDataException("Invalid placement size.");
+						raw.Write(block,0,n);
+					}
+					if(raw.Length!=RawLength) throw new InvalidDataException("Incomplete placement.");
+					raw.Position=0;
+					using(var r=new BinaryReader(raw))
+					{
+						var p=Placement.Read(r);
+						if(raw.Position!=raw.Length || p.Name!=Index.Name || !p.Built.SetEquals(Index.Built))
+							throw new InvalidDataException("Placement index mismatch.");
+						return p;
+					}
+				}
+			}
+			internal long Write(BinaryWriter w)
+			{
+				w.Write(Index.Name);w.Write(Index.Built.Count);
+				foreach(string key in Index.Built) w.Write(key);
+				w.Write(RawLength);w.Write(Length);w.Write(Hash);
+				long start=w.BaseStream.Position;
+				w.Write(Fetch());
+				return start;
+			}
+			internal static Slot Read(BinaryReader r,string path)
+			{
+				var s=new Slot{FilePath=path};
+				s.Index.Name=r.ReadString();
+				for(int n=RoomImage.Count(r,100000);n>0;n--)
+				{
+					var key=r.ReadString();
+					if(key.Length!=44 || !s.Index.Built.Add(key)) throw new InvalidDataException("Invalid outline key.");
+				}
+				s.RawLength=RoomImage.Count(r,int.MaxValue);
+				s.Length=RoomImage.Count(r,int.MaxValue);
+				s.Hash=r.ReadString();s.Offset=r.BaseStream.Position;
+				if(s.Index.Built.Count==0 || s.Hash.Length!=44 || s.RawLength==0 || s.Length==0 ||
+					s.Offset+s.Length>r.BaseStream.Length) throw new InvalidDataException("Incomplete history index.");
+				r.BaseStream.Seek(s.Length,SeekOrigin.Current);
+				return s;
+			}
+		}
+
+		internal const int DefaultCount=2048,DefaultRam=512,DefaultDisk=4096;
+		internal const long MiB=1024L*1024;
+		internal static int Limit=DefaultCount,RamMB=DefaultRam,DiskMB=DefaultDisk;
+		private const string Magic="UDBPlus.Placement.2";
+		private static readonly List<Slot> entries=new List<Slot>();
+		internal static IEnumerable<Placement> Entries {get{return entries.Select(e=>e.Index);}}
+		internal static Placement Expand(Placement index){return entries.First(e=>e.Index==index).Expand();}
+		internal static long CachedBytes {get{return entries.Sum(e=>e.Cache==null?0L:e.Length);}}
+		private static long HeaderSize {get{return Slot.StringBytes(Magic)+Slot.StringBytes(Format())+4;}}
+		internal static long DiskBytes {get{return HeaderSize+entries.Sum(e=>e.Bytes);}}
+		internal static int Keep(int count,int disk)
+		{
+			long total=HeaderSize;int kept=0;
+			foreach(var entry in entries)
+			{
+				total+=entry.Bytes;
+				if(kept>=count || total>disk*MiB) break;
+				kept++;
+			}
+			return kept;
+		}
+		internal static void Configure(int count,int ram,int disk)
+		{
+			count=Math.Max(1,Math.Min(100000,count));
+			ram=Math.Max(1,Math.Min(65536,ram));
+			disk=Math.Max(1,Math.Min(1048576,disk));
+			int keep=entries.Count==0?0:Keep(count,disk);
+			long remaining=ram*MiB;
+			for(int i=0;i<keep;i++)
+			{
+				var slot=entries[i];
+				if(slot.Cache==null) continue;
+				if(slot.Length>remaining) slot.Spill();
+				else remaining-=slot.Length;
+			}
+			if(keep<entries.Count) dirty=true;
+			for(int i=entries.Count-1;i>=keep;i--){entries[i].Release();entries.RemoveAt(i);}
+			Limit=count;RamMB=ram;DiskMB=disk;
+		}
+		internal static void Remember(Placement item)
+		{
+			var slot=Slot.Pack(item);
+			if(slot.Bytes+HeaderSize>DiskMB*MiB) throw new InvalidOperationException("This placement exceeds your history disk budget.");
+			entries.Insert(0,slot);
+			try {Configure(Limit,RamMB,DiskMB);dirty=true;}
+			catch {entries.Remove(slot);slot.Release();throw;}
+		}
 		private readonly Dictionary<Sector,byte[]> original=new Dictionary<Sector,byte[]>();
 		private readonly Dictionary<Sector,string> shape=new Dictionary<Sector,string>();
 		private readonly HashSet<Sector> moving=new HashSet<Sector>();
@@ -319,18 +485,53 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private readonly MapSet map;
 		internal static bool Enabled=true;
 		internal static PlacementHistory PendingPaste;
-		internal static IEnumerable<Placement> Entries {get{return entries;}}
+
+		private FileStream scratch;
+		private readonly Dictionary<Sector,long> offsets=new Dictionary<Sector,long>();
+
+		internal void ReleaseCapture()
+		{
+			if(scratch!=null) {scratch.Dispose();scratch=null;}
+			original.Clear();shape.Clear();offsets.Clear();moving.Clear();previousThings.Clear();
+		}
+
 		private PlacementHistory(string label,IEnumerable<Sector> source)
 		{
 			name=label;map=General.Map.Map;previousThings=new HashSet<Thing>(map.Things);
 			if(source!=null) moving.UnionWith(source);
-			long used=0;
-			foreach(var s in map.Sectors)
+			long remaining=RamMB*MiB-CachedBytes;
+			try
 			{
-				if(moving.Contains(s)) continue;
-				var bytes=RoomImage.Capture(s);used+=bytes.Length;
-				if(used>Budget) throw new InvalidOperationException("Placement capture exceeds the history memory limit.");
-				original.Add(s,bytes);shape.Add(s,RoomImage.Shape(s));
+				foreach(var s in map.Sectors)
+				{
+					if(moving.Contains(s)) continue;
+					var bytes=RoomImage.Capture(s);
+					if(bytes.Length>remaining)
+					{
+						if(scratch==null) scratch=new FileStream(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".udbplus-capture"),
+							FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,FileOptions.DeleteOnClose);
+						offsets.Add(s,scratch.Position);
+						var size=BitConverter.GetBytes(bytes.Length);
+						scratch.Write(size,0,size.Length);
+						scratch.Write(bytes,0,bytes.Length);
+						original.Add(s,null);
+					}
+					else {remaining-=bytes.Length;original.Add(s,bytes);}
+					shape.Add(s,RoomImage.Shape(s));
+				}
+			}
+			catch {ReleaseCapture();throw;}
+		}
+
+		private byte[] ReadCapture(Sector s)
+		{
+			scratch.Position=offsets[s];
+			using(var reader=new BinaryReader(scratch,System.Text.Encoding.UTF8,true))
+			{
+				int size=reader.ReadInt32();
+				var data=reader.ReadBytes(size);
+				if(data.Length!=size) throw new EndOfStreamException();
+				return data;
 			}
 		}
 
@@ -358,7 +559,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 		internal void Commit(IEnumerable<Sector> explicitBuild=null)
 		{
-			if(General.Map==null || General.Map.Map!=map) return;
+			if(General.Map==null || General.Map.Map!=map) {ReleaseCapture();return;}
 			try
 			{
 				var targets=explicitBuild==null?null:new HashSet<Sector>(explicitBuild);
@@ -368,6 +569,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				{
 					byte[] old;
 					bool added=!original.TryGetValue(s,out old);
+					if(!added && old==null) old=ReadCapture(s);
 					bool build=targets==null?added:targets.Contains(s);
 					var bytes=RoomImage.Capture(s);
 					if(!added && bytes.SequenceEqual(old)) continue;
@@ -390,11 +592,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				}
 				foreach(var t in map.Things)
 					if(!previousThings.Contains(t)) p.Actors.Add(Placement.ActorKey(t));
-				if(p.Built.Count==0 || p.Size>Budget) return;
-				entries.Insert(0,p);
-				while(entries.Count>128 || entries.Sum(e=>e.Size)>Budget) entries.RemoveAt(entries.Count-1);
+				if(p.Built.Count>0) Remember(p);
 			}
 			catch(Exception e){Warn(e);}
+			finally {ReleaseCapture();}
 		}
 
 		internal static Dictionary<string,Sector> Live()
@@ -412,10 +613,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			if(!Enabled) return null;
 			var keys=new HashSet<string>(selected.Select(RoomImage.Shape));
-			return entries.FirstOrDefault(p=>p.Built.SetEquals(keys));
+			var found=entries.FirstOrDefault(p=>p.Index.Built.SetEquals(keys)); return found==null?null:found.Expand();
 		}
 
-		internal static void Clear(){entries.Clear();PendingPaste=null;}
+		internal static void Clear(){foreach(var e in entries) e.Release();entries.Clear();if(PendingPaste!=null) PendingPaste.ReleaseCapture();PendingPaste=null;dirty=false;blocked=null;}
 		private static string FileName()
 		{
 			var file=General.Map.FilePathName;
@@ -425,6 +626,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			return file+"."+level+".udbplus";
 		}
 
+		// Version 1 is retained for migration and its compatibility tests only.
 		internal static byte[] Encode(IEnumerable<Placement> records,string format)
 		{
 			using(var stream=new MemoryStream())
@@ -452,38 +654,77 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 
 		private static string Format(){return General.Map.FormatInterface.GetType().Name+"/"+General.Map.Options.LevelName;}
+		private static bool dirty;
+		private static string blocked;
 		internal static void Load()
 		{
 			Clear();
+			string path=null;
 			try
 			{
-				string path=FileName();
+				path=FileName();
 				if(path==null || !File.Exists(path)) return;
-				if(new FileInfo(path).Length>Budget+1048576) throw new InvalidDataException("History file too large.");
-				entries.AddRange(Decode(File.ReadAllBytes(path),Format()));
+				using(var r=new BinaryReader(File.OpenRead(path)))
+				{
+					string version=r.ReadString();
+					if(version=="UDBPlus.Placement.1")
+					{
+						if(r.BaseStream.Length>33*MiB) throw new InvalidDataException("Invalid legacy file.");
+						r.BaseStream.Position=0;
+						foreach(var old in Decode(r.ReadBytes((int)r.BaseStream.Length),Format())) entries.Add(Slot.Pack(old));
+						dirty=true;
+					}
+					else
+					{
+						if(version!=Magic || r.ReadString()!=Format()) throw new InvalidDataException("Incompatible history.");
+						for(int n=RoomImage.Count(r,100000);n>0;n--) entries.Add(Slot.Read(r,path));
+						if(r.BaseStream.Position!=r.BaseStream.Length) throw new InvalidDataException("Unexpected history data.");
+					}
+				}
+				Configure(Limit,RamMB,DiskMB);
 			}
-			catch(Exception e){Warn(e);}
+			catch(Exception e){Clear();blocked=path;Warn(e);}
 		}
 		internal static void Save()
 		{
-			if(General.Map==null || General.Map.IsChanged || entries.Count==0) return;
+			if(General.Map==null || General.Map.IsChanged || (!dirty && entries.Count==0)) return;
+			string temp=null;
 			try
 			{
 				string path=FileName();
 				if(path==null) return;
-				string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-				File.WriteAllBytes(temp,Encode(entries,Format()));
-				if(File.Exists(path)) File.Replace(temp,path,path+".previous");
+				if(path==blocked) throw new InvalidDataException("Preserved unreadable history. Save under a new name.");
+				if(!dirty && entries.All(e=>e.FilePath==path)) return;
+				temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+				var positions=new List<long>();
+				using(var w=new BinaryWriter(new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)))
+				{
+					w.Write(Magic);w.Write(Format());w.Write(entries.Count);
+					foreach(var e in entries) positions.Add(e.Write(w));
+					w.Flush();
+					if(w.BaseStream.Length!=DiskBytes || w.BaseStream.Length>DiskMB*MiB)
+						throw new InvalidDataException("Unexpected history archive size.");
+				}
+				if(File.Exists(path)) File.Replace(temp,path,null);
 				else File.Move(temp,path);
+				temp=null;
+				for(int i=0;i<entries.Count;i++)
+				{
+					var slot=entries[i];slot.Release();slot.FilePath=path;slot.Offset=positions[i];
+				}
+				dirty=false;
 			}
 			catch(Exception e){Warn(e);}
+			finally {if(temp!=null) try{File.Delete(temp);}catch(IOException){}catch(UnauthorizedAccessException){}}
 		}
+
 	}
 
 	public partial class BuilderPlug
 	{
 		public override bool OnPasteBegin(PasteOptions options,bool result)
 		{
+			if(PlacementHistory.PendingPaste!=null) PlacementHistory.PendingPaste.ReleaseCapture();
 			PlacementHistory.PendingPaste=result?PlacementHistory.Begin("Paste / build"):null;
 			return base.OnPasteBegin(options,result);
 		}

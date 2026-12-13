@@ -338,6 +338,77 @@ public class PlacementTest
             throw new Exception(name);
     }
 
+    static Placement Sample(string name, byte[] payload)
+    {
+        var key = RoomImage.Digest(Encoding.UTF8.GetBytes(name));
+        var p = new Placement { Name = name };
+        p.Before.Add(key, payload);
+        p.Built.Add(key);
+        p.After.Add(key, key);
+        return p;
+    }
+
+    static void BudgetChecks(string file)
+    {
+        PlacementHistory.Clear();
+        Need(PlacementHistory.Limit == 2048 && PlacementHistory.RamMB == 512 &&
+            PlacementHistory.DiskMB * PlacementHistory.MiB == 4294967296L, "default budgets");
+        string path = file + ".MAP01.udbplus";
+        var random = new Random(47);
+        var data = new byte[680000];
+        random.NextBytes(data);
+        PlacementHistory.Configure(2048, 1, 4096);
+        var big = Room(1800, 0, 256);
+        big.Fields.Add("large", new UniValue(3, new string('a', 2 * 1024 * 1024)));
+        var spill = PlacementHistory.Begin("large capture");
+        var child = Room(1840, 40, 64, big);
+        spill.Commit();
+        var patch = PlacementHistory.Find(new[] { child });
+        Need(patch != null && patch.Before.Values.Single().Length > PlacementHistory.MiB, "capture spill");
+        PlacementHistory.Clear();
+        var old = Sample("old", data);
+        File.WriteAllBytes(path, PlacementHistory.Encode(new[] { old }, General.Map.FormatInterface.GetType().Name + "/MAP01"));
+        PlacementHistory.Load();
+        Need(PlacementHistory.Expand(PlacementHistory.Entries.Single()).Name == "old", "legacy load");
+        PlacementHistory.Configure(2048, 1, 4096);
+        PlacementHistory.Remember(Sample("new", data));
+        Need(PlacementHistory.CachedBytes > 0 && PlacementHistory.CachedBytes <= PlacementHistory.MiB, "spill budget");
+        Need(PlacementHistory.Expand(PlacementHistory.Entries.Last()).Before.Values.First().SequenceEqual(data), "spill read");
+        PlacementHistory.Save();
+        Need(new FileInfo(path).Length == PlacementHistory.DiskBytes, "archive accounting");
+        PlacementHistory.Load();
+        Need(PlacementHistory.CachedBytes == 0 && PlacementHistory.Entries.Count() == 2, "lazy index");
+        Need(PlacementHistory.Expand(PlacementHistory.Entries.Last()).Before.Values.First().SequenceEqual(data), "disk read");
+        PlacementHistory.Configure(2048, 1, 1);
+        Need(PlacementHistory.Entries.Single().Name == "new", "oldest first eviction");
+        PlacementHistory.Save();
+        PlacementHistory.Load();
+        Need(PlacementHistory.Entries.Single().Name == "new", "trim persisted");
+        PlacementHistory.Configure(2048, 512, 4096);
+        PlacementHistory.Remember(Sample("large", new byte[33 * 1024 * 1024]));
+        Need(PlacementHistory.DiskBytes < 4 * PlacementHistory.MiB, "compressed large record "+PlacementHistory.DiskBytes);
+        PlacementHistory.Save();
+        PlacementHistory.Load();
+        Need(PlacementHistory.Expand(PlacementHistory.Entries.First()).Before.Values.First().Length == 33 * 1024 * 1024, "large restore");
+        PlacementHistory.Clear();
+        for (int i = 1; i <= 2049; i++) PlacementHistory.Remember(Sample("Room " + i, new byte[32]));
+        Need(PlacementHistory.Entries.Count() == 2048 && PlacementHistory.Entries.Last().Name == "Room 2", "count limit");
+        PlacementHistory.Save();
+        PlacementHistory.Load();
+        Need(PlacementHistory.Entries.Count() == 2048, "large index");
+        using (var f = File.Open(path, FileMode.Open, FileAccess.ReadWrite))
+        {
+            f.Seek(-1, SeekOrigin.End);
+            int b = f.ReadByte();
+            f.Seek(-1, SeekOrigin.End);
+            f.WriteByte((byte)(b ^ 1));
+        }
+        bool rejected = false;
+        try { PlacementHistory.Expand(PlacementHistory.Entries.Last()); }
+        catch (InvalidDataException) { rejected = true; }
+        Need(rejected, "corrupt disk record");
+        PlacementHistory.Clear();
+    }
     public static string Run(string file)
     {
         General.Map.FilePathName = file;
@@ -436,6 +507,8 @@ public class PlacementTest
         wall.Restore(PlacementHistory.Live(), new Thing[0]);
         Need(RoomImage.Capture(map.Sectors.First(s => s != neighbor)).SequenceEqual(expected), "closed original wall");
         Need(map.Vertices.Count == 8, "orphan vertices");
-        return "Passed shared wall, attached drag guard, associated Thing, nested lift, metadata, save/reopen, unrelated edits, build height, conflict, checksum and moved footprint";
+        General.Map.IsChanged = false;
+        BudgetChecks(file);
+        return "Passed budgets, compression, spill, migration, eviction, lazy reload, large records, shared wall, attached drag guard, associated Thing, nested lift, metadata, save/reopen, unrelated edits, build height, conflict, checksum and moved footprint";
     }
 }

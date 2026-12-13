@@ -1495,6 +1495,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			if (cancelled)
 				return;
 
+			if(placement!=null) {placement.ReleaseCapture();placement=null;}
 			base.OnCancel();
 
 			// Paste operation?
