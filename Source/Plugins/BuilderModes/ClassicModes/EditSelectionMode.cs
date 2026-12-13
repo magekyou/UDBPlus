@@ -1923,6 +1923,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				General.Map.Map.SnapAllToAccuracy(General.Map.UDMF && usepreciseposition);
 
 				// Stitch geometry
+				// Keep pasted rooms distinct from neighbor fragments created by stitching.
+				var inserted=pasting && placement!=null?placement.InsertedRooms():null;
 				var repair=new BoundaryRepair(selectedlines);
 				General.Map.Map.StitchGeometry(General.Settings.MergeGeometryMode);
 
@@ -1949,7 +1951,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				}
 				
 				repair.Finish();
-				if(placement!=null) {placement.Commit();placement=null;}
+				if(placement!=null) {placement.Commit(inserted,pasting);placement=null;}
 				// Update cached values
 				General.Map.Data.UpdateUsedTextures();
 				General.Map.Map.Update();

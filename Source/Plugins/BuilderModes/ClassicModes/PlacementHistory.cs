@@ -215,6 +215,34 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				if(l.Start.Linedefs.Any(x=>!remove.Contains(x)) || l.End.Linedefs.Any(x=>!remove.Contains(x))) return null;
 			return hosts[0];
 		}
+		// Sections erased by destructive paste cannot be matched by their old
+		// sector references. Guard the replacement area with a local topology hash.
+		internal double[] ErasedBounds;
+		internal string ErasedGuard;
+		internal static double[] Bounds(Sector s)
+		{
+			var b=new[]{double.MaxValue,double.MaxValue,double.MinValue,double.MinValue};
+			foreach(var sd in s.Sidedefs)
+			{
+				var v=sd.Line.Start.Position;var u=sd.Line.End.Position;
+				b[0]=Math.Min(b[0],Math.Min(v.x,u.x));b[1]=Math.Min(b[1],Math.Min(v.y,u.y));
+				b[2]=Math.Max(b[2],Math.Max(v.x,u.x));b[3]=Math.Max(b[3],Math.Max(v.y,u.y));
+			}
+			return b;
+		}
+		internal string LocalGuard()
+		{
+			var b=ErasedBounds;
+			var keys=new List<string>();
+			foreach(var s in General.Map.Map.Sectors)
+			{
+				var r=Bounds(s);
+				if(r[0]<=b[2] && r[1]<=b[3] && r[2]>=b[0] && r[3]>=b[1]) keys.Add(RoomImage.Shape(s));
+			}
+			keys.Sort(StringComparer.Ordinal);
+			return RoomImage.Digest(Encoding.ASCII.GetBytes(string.Concat(keys)));
+		}
+
 		internal string Name;
 		internal readonly Dictionary<string,byte[]> Before=new Dictionary<string,byte[]>();
 		internal readonly Dictionary<string,string> After=new Dictionary<string,string>();
@@ -256,6 +284,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 		internal bool Matches(Dictionary<string,Sector> live)
 		{
+			if(ErasedBounds!=null && LocalGuard()!=ErasedGuard) return false;
 			if(Island) return IslandHost(live)!=null;
 			foreach(var pair in After)
 			{
@@ -296,16 +325,18 @@ namespace CodeImp.DoomBuilder.BuilderModes
 							if(!vertices.ContainsKey(v.Position)) vertices.Add(v.Position,v);
 						}
 					}
-					var rebuilt=new List<Sector>();
+					var rebuilt=new Dictionary<string,Sector>();
 					if(!Island) foreach(var pair in Before)
 					{
-						var s=RoomImage.Restore(pair.Value,vertices);
-						if(RoomImage.Shape(s)!=pair.Key) throw new InvalidDataException("Room boundary mismatch.");
-						rebuilt.Add(s);
+						rebuilt.Add(pair.Key,RoomImage.Restore(pair.Value,vertices));
 					}
-					foreach(var s in rebuilt)
-						if(!RoomImage.Capture(s).SequenceEqual(Before[RoomImage.Shape(s)]))
+					// A two-sided wall is only complete after both rooms exist.
+					foreach(var pair in rebuilt)
+					{
+						if(RoomImage.Shape(pair.Value)!=pair.Key) throw new InvalidDataException("Room boundary mismatch.");
+						if(!RoomImage.Capture(pair.Value).SequenceEqual(Before[pair.Key]))
 							throw new InvalidDataException("A shared edge no longer matches its history.");
+					}
 					if(edges.Any(l=>!l.IsDisposed && l.Front==null)) throw new InvalidOperationException("Unresolved wall.");
 				}
 				finally {map.EndAddRemove();}
@@ -353,11 +384,16 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					using(var writer=new BinaryWriter(zip))
 					{
 						item.Write(writer);
+						if(item.ErasedBounds!=null)
+						{
+							foreach(double v in item.ErasedBounds) writer.Write(v);
+							writer.Write(item.ErasedGuard);
+						}
 					}
 					slot.Cache=buffer.ToArray();
 				}
 				slot.Length=slot.Cache.Length;
-				slot.RawLength=checked((int)item.SerializedSize());
+				slot.RawLength=checked((int)item.SerializedSize()+(item.ErasedBounds==null?0:32+45));
 				slot.Hash=RoomImage.Digest(slot.Cache);
 				return slot;
 			}
@@ -406,6 +442,11 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					using(var r=new BinaryReader(raw))
 					{
 						var p=Placement.Read(r);
+						if(raw.Length-raw.Position==77)
+						{
+							p.ErasedBounds=new[]{r.ReadDouble(),r.ReadDouble(),r.ReadDouble(),r.ReadDouble()};
+							p.ErasedGuard=r.ReadString();
+						}
 						if(raw.Position!=raw.Length || p.Name!=Index.Name || !p.Built.SetEquals(Index.Built))
 							throw new InvalidDataException("Placement index mismatch.");
 						return p;
@@ -497,12 +538,13 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		internal static PlacementHistory PendingPaste;
 
 		private FileStream scratch;
+		private readonly Dictionary<Sector,double[]> bounds=new Dictionary<Sector,double[]>();
 		private readonly Dictionary<Sector,long> offsets=new Dictionary<Sector,long>();
 
 		internal void ReleaseCapture()
 		{
 			if(scratch!=null) {scratch.Dispose();scratch=null;}
-			original.Clear();shape.Clear();offsets.Clear();moving.Clear();previousThings.Clear();
+			original.Clear();shape.Clear();offsets.Clear();bounds.Clear();moving.Clear();previousThings.Clear();
 		}
 
 		private PlacementHistory(string label,IEnumerable<Sector> source)
@@ -527,7 +569,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 						original.Add(s,null);
 					}
 					else {remaining-=bytes.Length;original.Add(s,bytes);}
-					shape.Add(s,RoomImage.Shape(s));
+					shape.Add(s,RoomImage.Shape(s));bounds.Add(s,Placement.Bounds(s));
 				}
 			}
 			catch {ReleaseCapture();throw;}
@@ -567,7 +609,40 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			catch(Exception e){Warn(e);return null;}
 		}
 
-		internal void Commit(IEnumerable<Sector> explicitBuild=null)
+		private readonly List<Tuple<Vector2D,Vector2D>> footprint=new List<Tuple<Vector2D,Vector2D>>();
+		internal HashSet<Sector> InsertedRooms()
+		{
+			var made=new HashSet<Sector>(map.Sectors.Where(s=>!original.ContainsKey(s)));
+			// Replace can dispose the pasted sector objects. Retain their perimeter.
+			foreach(var s in made)
+			foreach(var sd in s.Sidedefs)
+				if(sd.Other==null || !made.Contains(sd.Other.Sector))
+					footprint.Add(Tuple.Create(sd.Line.Start.Position,sd.Line.End.Position));
+			return made;
+		}
+
+		private bool InPaste(Sector room)
+		{
+			if(footprint.Count==0 || room.Sidedefs.Count==0) return false;
+			// Probe inside each edge so split-off host fragments stay outside the build.
+			foreach(var sd in room.Sidedefs)
+			{
+				var a=sd.Line.Start.Position;var b=sd.Line.End.Position;
+				double dx=b.x-a.x,dy=b.y-a.y,len=Math.Sqrt(dx*dx+dy*dy);
+				if(len<0.000001) return false;
+				double f=(sd.IsFront?1:-1)*Math.Min(0.001,len*0.001)/len;
+				double x=(a.x+b.x)*0.5+dy*f,y=(a.y+b.y)*0.5-dx*f;
+				bool inside=false;
+				foreach(var edge in footprint)
+				{
+					var p=edge.Item1;var q=edge.Item2;
+					if((p.y>y)!=(q.y>y) && x<p.x+(q.x-p.x)*(y-p.y)/(q.y-p.y)) inside=!inside;
+				}
+				if(!inside) return false;
+			}
+			return true;
+		}
+		internal void Commit(IEnumerable<Sector> explicitBuild=null,bool paste=false)
 		{
 			if(General.Map==null || General.Map.Map!=map) {ReleaseCapture();return;}
 			try
@@ -583,16 +658,24 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					bool build=targets==null?added:targets.Contains(s);
 					var bytes=RoomImage.Capture(s);
 					if(!added && bytes.SequenceEqual(old)) continue;
+					if(paste && !build && InPaste(s)) build=true;
 					var key=RoomImage.Shape(s);
 					if(!added) p.Before.Add(shape[s],old);
 					p.After.Add(key,RoomImage.Digest(bytes));
 					if(build) {p.Built.Add(key);placedRooms.Add(s);}
 				}
-				// A swallowed room has no surviving boundary to validate on a later lift.
-				// Do not replay an unguarded deletion over subsequent construction.
-				if(original.Keys.Any(s=>s.IsDisposed)) return;
-				if(explicitBuild!=null && !p.Built.Any(k=>!p.Before.ContainsKey(k))) return;
-				if(p.Before.Count==1 && p.After.Count==p.Built.Count+1)
+				// Retain the complete pre-images of sectors removed by Replace.
+				foreach(var pair in original)
+				{
+					if(!pair.Key.IsDisposed) continue;
+					p.Before.Add(shape[pair.Key],pair.Value??ReadCapture(pair.Key));
+					var b=bounds[pair.Key];
+					if(p.ErasedBounds==null) p.ErasedBounds=(double[])b.Clone();
+					else for(int i=0;i<4;i++) p.ErasedBounds[i]=i<2?Math.Min(p.ErasedBounds[i],b[i]):Math.Max(p.ErasedBounds[i],b[i]);
+				}
+				if(p.ErasedBounds!=null) p.ErasedGuard=p.LocalGuard();
+				if(!paste && explicitBuild!=null && !p.Built.Any(k=>!p.Before.ContainsKey(k))) return;
+				if(p.ErasedBounds==null && p.Before.Count==1 && p.After.Count==p.Built.Count+1)
 				{
 					var built=placedRooms;
 					var hosts=built.SelectMany(s=>s.Sidedefs).Where(sd=>sd.Other!=null && !built.Contains(sd.Other.Sector))

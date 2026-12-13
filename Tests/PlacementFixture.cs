@@ -352,6 +352,51 @@ public class PlacementTest
             throw new Exception(name);
     }
 
+    static void EraseRoom(Sector s)
+    {
+        var edges = s.Sidedefs.Select(sd => sd.Line).ToArray();
+        s.Dispose();
+        foreach (var l in edges) l.Dispose();
+    }
+
+    static void DestructivePaste()
+    {
+        PlacementHistory.Clear();
+        var host = Room(3000, 0, 512);
+        var left = Room(3100, 100, 64, host);
+        var right = Room(3200, 100, 64, host);
+        left.FloorHeight = 32;
+        right.CeilHeight = 96;
+        left.Sidedefs[0].Line.Action = 17;
+        right.Sidedefs[2].HighTexture = "STONE";
+        var originals = new[] {host, left, right}.ToDictionary(RoomImage.Shape, s => RoomImage.Capture(s));
+        var before = PlacementHistory.Begin("Replace two rooms");
+        var inserted = Room(3080, 80, 224);
+        var targets = before.InsertedRooms();
+        EraseRoom(left);
+        EraseRoom(right);
+        EraseRoom(inserted);
+        var result = Room(3080, 80, 224, host);
+        before.Commit(targets, true);
+        var record = PlacementHistory.Find(new[] {result});
+        Need(record != null && record.Before.Count == 3 && record.Built.Count == 1, "remember erased rooms and recognize rebuilt paste");
+        General.Map.IsChanged = false;
+        PlacementHistory.Save();
+        PlacementHistory.Load();
+        record = PlacementHistory.Find(new[] {result});
+        Need(record != null && record.ErasedBounds != null && record.Matches(PlacementHistory.Live()), "reload destructive paste");
+        var intrusion = Room(3110, 110, 8);
+        Need(!record.Matches(PlacementHistory.Live()), "reject later construction inside erased footprint");
+        EraseRoom(intrusion);
+        var untouched = Room(4000, 0, 16);
+        result.FloorHeight = 24;
+        record.Restore(PlacementHistory.Live(), new Thing[0]);
+        var live = PlacementHistory.Live();
+        foreach (var pair in originals)
+            Need(live.ContainsKey(pair.Key) && RoomImage.Capture(live[pair.Key]).SequenceEqual(pair.Value), "exact pre-paste geometry");
+        Need(!untouched.IsDisposed && result.IsDisposed, "leave later work alone");
+        PlacementHistory.Clear();
+    }
     static Placement Sample(string name, byte[] payload)
     {
         var key = RoomImage.Digest(Encoding.UTF8.GetBytes(name));
@@ -522,7 +567,9 @@ public class PlacementTest
         Need(RoomImage.Capture(map.Sectors.First(s => s != neighbor)).SequenceEqual(expected), "closed original wall");
         Need(map.Vertices.Count == 8, "orphan vertices");
         General.Map.IsChanged = false;
+        DestructivePaste();
+        General.Map.IsChanged = false;
         BudgetChecks(file);
-        return "Passed budgets, compression, spill, migration, eviction, lazy reload, large records, shared wall, attached drag guard, associated Thing, nested lift, metadata, save/reopen, unrelated edits, build height, conflict, checksum and moved footprint";
+        return "Passed destructive replacement, conflict, exact room recovery, budgets, compression, spill, migration, eviction, lazy reload, large records, shared wall, attached drag guard, associated Thing, nested lift, metadata, save/reopen, unrelated edits, build height, conflict, checksum and moved footprint";
     }
 }

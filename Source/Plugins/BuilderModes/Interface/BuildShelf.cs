@@ -323,7 +323,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			{
 				if(item!=recent || ticket==null || General.Map.UndoRedo.NextUndo!=ticket)
 					throw new InvalidOperationException("Move last works immediately after placement. For a later move, select intact sectors and use Lift.");
-				if(MessageBox.Show(this,"Undo the latest placement and place it again? Cancelling the new placement leaves the saved build in the library only.","Move last",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
+				if(MessageBox.Show(this,"Undo the entire latest placement of “"+item.Title+"” and place it again? Cancelling the new placement leaves the saved build in the library only.","Move last",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
 				bytes=placed;
 				General.Map.UndoRedo.PerformUndo();
 				if(General.Map.UndoRedo.NextUndo==ticket) throw new InvalidOperationException("UDB could not undo the placement.");
@@ -351,35 +351,40 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				.ThenBy(group=>group.Key.Index).Select(group=>group.Key).ToList();
 		}
 
-		private bool ChooseFootprint(int count,int neighbors,bool enclosed,List<Sector> hosts,bool triggers,out Sector host)
+		private bool ChooseFootprint(int count,int neighbors,bool enclosed,List<Sector> hosts,bool triggers,string restoreLabel,string reason,bool latest,out bool restore,out Sector host)
 		{
-			host=null;
+			restore=false;host=null;
 			using(var dialog=new Form {Text="Lift selected sectors",StartPosition=FormStartPosition.CenterParent,
 				FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,
-				ShowInTaskbar=false,ClientSize=new Size(484,228),AutoScaleMode=AutoScaleMode.Font})
+				ShowInTaskbar=false,ClientSize=new Size(484,248),AutoScaleMode=AutoScaleMode.Font})
 			{
 				var header=new Label {Left=16,Top=15,Width=450,Height=38,
 					Text="Moving "+count+" sector"+(count==1?"":"s")+" beside "+neighbors+" neighboring sector"+(neighbors==1?"":"s")+".\r\nWhat should happen to the old footprint?"};
 				var choices=new ComboBox {Left=16,Top=55,Width=450,DropDownStyle=ComboBoxStyle.DropDownList};
+				int offset=restoreLabel==null?0:1;
+				if(offset!=0) choices.Items.Add(restoreLabel);
 				choices.Items.Add("Leave empty and close the exposed walls");
 				foreach(var s in hosts)
 					choices.Items.Add("Extend sector "+s.Index+"    /    Floor "+s.FloorHeight+"    Ceiling "+s.CeilHeight+"    /    "+s.FloorTexture);
-				var detail=new Label {Left=16,Top=89,Width=452,Height=47};
+				var detail=new Label {Left=16,Top=89,Width=452,Height=60};
+				var noteLabel=new Label {Left=16,Top=154,Width=452,Height=44};
 				choices.SelectedIndexChanged+=(sender,args)=>{
-					detail.Text=choices.SelectedIndex==0
+					noteLabel.Text=latest && choices.SelectedIndex<offset
+						?"This uses Undo on the last placement. Cancelling the new placement leaves that build in the library."
+						:"A snapshot is saved first. If you cancel placement, undo once to restore the original.";
+					if(choices.SelectedIndex<offset) {detail.Text=reason;return;}
+					detail.Text=choices.SelectedIndex==offset
 						?"No surrounding rooms will be joined. The old footprint becomes empty space."
 						:"Only the chosen room expands. Its heights, textures, tags and effects extend into the footprint.";
-					if(triggers) detail.Text+=" Check triggers after placement.";
+					if(restoreLabel==null) detail.Text=reason+" "+detail.Text; if(triggers) detail.Text+=" Check triggers after placement.";
 				};
-				choices.SelectedIndex=enclosed && hosts.Count>0?1:0;
-				var noteLabel=new Label {Left=16,Top=138,Width=452,Height=42,
-					Text="A snapshot is saved first. If you cancel placement, undo once to restore the original."};
-				var ok=new Button {Text="Lift",Left=270,Top=186,Width=94,Height=28,DialogResult=DialogResult.OK};
-				var cancel=new Button {Text="Cancel",Left=372,Top=186,Width=94,Height=28,DialogResult=DialogResult.Cancel};
+				choices.SelectedIndex=offset==0 && enclosed && hosts.Count>0?1:0;
+				var ok=new Button {Text="Lift",Left=270,Top=206,Width=94,Height=28,DialogResult=DialogResult.OK};
+				var cancel=new Button {Text="Cancel",Left=372,Top=206,Width=94,Height=28,DialogResult=DialogResult.Cancel};
 				dialog.Controls.AddRange(new Control[]{header,choices,detail,noteLabel,ok,cancel});
 				dialog.AcceptButton=ok;dialog.CancelButton=cancel;
 				if(dialog.ShowDialog(this)!=DialogResult.OK) return false;
-				if(choices.SelectedIndex>0) host=hosts[choices.SelectedIndex-1];
+				restore=choices.SelectedIndex<offset; if(choices.SelectedIndex>offset) host=hosts[choices.SelectedIndex-1-offset];
 				return true;
 			}
 		}
@@ -388,16 +393,16 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			Run(()=>{
 				var selected=Selected();
-				if(PlacementHistory.Enabled && selected.Count==1)
+				if(PlacementHistory.Enabled)
 				{
-					string key=RoomImage.Shape(selected.First());
-					var source=PlacementHistory.Entries.FirstOrDefault(e=>e.Built.Contains(key));
-					if(source!=null && source.Built.Count>1)
+					var keys=new HashSet<string>(selected.Select(RoomImage.Shape));
+					var source=PlacementHistory.Entries.FirstOrDefault(e=>e.Built.IsSupersetOf(keys));
+					if(source!=null && source.Built.Count>selected.Count && !PlacementHistory.Entries.Any(e=>e.Built.SetEquals(keys)))
 					{
 						var live=PlacementHistory.Live();
 						if(source.Built.All(k=>live.ContainsKey(k) && live[k]!=null))
 						{
-							var answer=MessageBox.Show(General.Interface,"Lift all "+source.Built.Count+" sectors of this recorded build? Choose No to lift just the selected sector.",
+							var answer=MessageBox.Show(General.Interface,"Lift all "+source.Built.Count+" sectors of this recorded build? Choose No to lift just the selection.",
 								"Lift build",MessageBoxButtons.YesNoCancel);
 							if(answer==DialogResult.Cancel) return;
 							if(answer==DialogResult.Yes)
@@ -491,20 +496,8 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 		}
 
-		private bool RestoreRemembered(HashSet<Sector> rooms,SectorsMode mode)
+		private void RestoreRemembered(HashSet<Sector> rooms,SectorsMode mode,Placement record,Dictionary<string,Sector> live)
 		{
-			var record=PlacementHistory.Find(rooms);
-			if(record==null) return false;
-			var live=PlacementHistory.Live();
-			if(!record.Matches(live))
-			{
-				return MessageBox.Show(this,"The surroundings changed after placement. No history will be applied. Open manual footprint choices instead?",
-					"Placement conflict",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes;
-			}
-			var answer=MessageBox.Show(this,"Restore the original footprint and lift the current build?\r\n\r\nYes restores the recorded geometry. No opens manual choices. Cancel leaves the map unchanged.\r\n\r\nA copy is saved first. If you cancel placement, undo once to put the build back.",
-				"Remembered placement",MessageBoxButtons.YesNoCancel);
-			if(answer==DialogResult.Cancel) return true;
-			if(answer==DialogResult.No) return false;
 			foreach(var t in record.FindActors()) t.Selected=true;
 			var item=Save(null,rooms);
 			try {record.Restore(live,item.Things.ToArray());}
@@ -528,14 +521,20 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 			item.Source=null;item.Things=null;
 			Place(item,false);
-			return true;
 		}
 
 		private void Lift()
 		{
 			var rooms=Selected();
 			if(rooms.Any(s=>s.IsDisposed)) throw new InvalidOperationException("Reselect the build before lifting.");
-			if(RestoreRemembered(rooms,(SectorsMode)General.Editing.Mode)) return;
+			var record=PlacementHistory.Find(rooms);
+			var live=record==null?null:PlacementHistory.Live();
+			bool matches=record!=null && record.Matches(live);
+			bool latest=!matches && recent!=null && placed!=null && ticket!=null && General.Map.UndoRedo.NextUndo==ticket;
+			string label=matches?"Restore the area to before placement":latest?"Restore before last placement — "+recent.Title:null;
+			string reason=matches?"Restore the original walls, sectors and heights. Lift the current build with its edits.":
+				latest?"Undo the entire latest placement of "+recent.Title+" and pick up that original build, regardless of selection.":
+				!PlacementHistory.Enabled?"Restore unavailable. Remember is off.":record==null?"No matching placement for this selection.":"Restore unavailable. Nearby geometry changed.";
 			var connected=new HashSet<Sector>();
 			var queue=new Queue<Sector>();
 			queue.Enqueue(rooms.First());
@@ -546,7 +545,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				foreach(var side in room.Sidedefs)
 					if(side.Other!=null && rooms.Contains(side.Other.Sector) && !connected.Contains(side.Other.Sector)) queue.Enqueue(side.Other.Sector);
 			}
-			if(connected.Count!=rooms.Count) throw new InvalidOperationException("Lift one connected group at a time.");
+			bool disconnected=connected.Count!=rooms.Count;
 			var mode=(SectorsMode)General.Editing.Mode;
 			var boundary=rooms.SelectMany(s=>s.Sidedefs).Where(sd=>sd.Other==null || !rooms.Contains(sd.Other.Sector)).ToList();
 			if(boundary.Count==0) throw new InvalidOperationException("The selected sectors have no outer boundary.");
@@ -555,7 +554,15 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			bool triggers=rooms.SelectMany(s=>s.Sidedefs).Any(sd=>sd.Line.Action!=0 || sd.Line.Tags.Any(t=>t!=0));
 			var hosts=FillCandidates(rooms,boundary);
 			Sector host;
-			if(!ChooseFootprint(rooms.Count,neighbors,enclosed,hosts,triggers,out host)) return;
+			bool restore;
+			if(!ChooseFootprint(rooms.Count,neighbors,enclosed,hosts,triggers,label,reason,latest,out restore,out host)) return;
+			if(restore)
+			{
+				if(matches) RestoreRemembered(rooms,mode,record,live);
+				else if(latest) Place(recent,true);
+				return;
+			}
+			if(disconnected) throw new InvalidOperationException("For manual fill, lift one connected group at a time.");
 			var things=General.Map.Map.GetSelectedThings(true).Where(t=>rooms.Any(s=>s.Intersect(t.Position))).ToArray();
 			var item=Save(null,rooms);
 			if(host!=null)
