@@ -230,14 +230,15 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 			return b;
 		}
-		internal string LocalGuard()
+		internal string LocalGuard(Dictionary<Sector,string> before=null,Dictionary<Sector,double[]> priorBounds=null)
 		{
 			var b=ErasedBounds;
 			var keys=new List<string>();
-			foreach(var s in General.Map.Map.Sectors)
+			IEnumerable<Sector> scope=before==null?General.Map.Map.Sectors.AsEnumerable():before.Keys.AsEnumerable();
+			foreach(var s in scope)
 			{
-				var r=Bounds(s);
-				if(r[0]<=b[2] && r[1]<=b[3] && r[2]>=b[0] && r[3]>=b[1]) keys.Add(RoomImage.Shape(s));
+				var r=priorBounds==null?Bounds(s):priorBounds[s];
+				if(r[0]<=b[2] && r[1]<=b[3] && r[2]>=b[0] && r[3]>=b[1]) keys.Add(before==null?RoomImage.Shape(s):before[s]);
 			}
 			keys.Sort(StringComparer.Ordinal);
 			return RoomImage.Digest(Encoding.ASCII.GetBytes(string.Concat(keys)));
@@ -594,7 +595,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 
 		internal static PlacementHistory Begin(string name,IEnumerable<Sector> moved=null)
 		{
-			if(!Enabled || General.Map==null) return null;
+			if(General.Map==null || (!Enabled && name!="Paste / build" && name!="Draw sector" && name!="Draw grid")) return null;
 			try
 			{
 				if(moved!=null)
@@ -642,6 +643,47 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 			return true;
 		}
+		internal static Action<Placement,Dictionary<Sector,string>,Dictionary<Sector,double[]>,HashSet<Sector>> Extend;
+		internal HashSet<Sector> Result { get; private set; }
+		// Compose consecutive edits, preserving the map state from before the
+		// first paste. Intermediate outlines must never become restored rooms.
+		internal static bool Combine(HashSet<string> previous,Placement edit,HashSet<Sector> rooms,string title,Dictionary<Sector,string> before,Dictionary<Sector,double[]> priorBounds)
+		{
+			var slot=entries.FirstOrDefault(e=>e.Index.Built.SetEquals(previous));
+			if(slot==null) return false;
+			var root=slot.Expand();
+			if(root.ErasedBounds!=null && root.LocalGuard(before,priorBounds)!=root.ErasedGuard) return false;
+			var members=new HashSet<string>(rooms.Select(RoomImage.Shape));
+			foreach(var pair in edit.Before)
+			{
+				string digest;
+				if(root.After.TryGetValue(pair.Key,out digest))
+				{
+					if(!previous.Contains(pair.Key) && RoomImage.Digest(pair.Value)!=digest) return false;
+					root.After.Remove(pair.Key);
+				}
+				else if(!root.Before.ContainsKey(pair.Key)) root.Before.Add(pair.Key,pair.Value);
+			}
+			foreach(var pair in edit.After) root.After[pair.Key]=pair.Value;
+			if(!members.All(key=>root.After.ContainsKey(key))) return false;
+			root.Built.Clear();root.Built.UnionWith(members);
+			if(edit.ErasedBounds!=null)
+			{
+				if(root.ErasedBounds==null) root.ErasedBounds=edit.ErasedBounds;
+				else for(int i=0;i<4;i++) root.ErasedBounds[i]=i<2?Math.Min(root.ErasedBounds[i],edit.ErasedBounds[i]):Math.Max(root.ErasedBounds[i],edit.ErasedBounds[i]);
+			}
+			if(root.ErasedBounds!=null) root.ErasedGuard=root.LocalGuard();
+			root.Island=root.Island && edit.ErasedBounds==null && root.Before.Count==1 &&
+				rooms.All(s=>s.Sidedefs.All(sd=>sd.Other!=null)) && root.After.Count==members.Count+1;
+			if(!root.Matches(Live())) return false;
+			edit.Name=title;edit.Island=root.Island;edit.ErasedBounds=root.ErasedBounds;edit.ErasedGuard=root.ErasedGuard;
+			edit.Actors.AddRange(root.Actors);
+			edit.Before.Clear();edit.After.Clear();edit.Built.Clear();
+			foreach(var pair in root.Before) edit.Before.Add(pair.Key,pair.Value);
+			foreach(var pair in root.After) edit.After.Add(pair.Key,pair.Value);
+			edit.Built.UnionWith(members);
+			return true;
+		}
 		internal void Commit(IEnumerable<Sector> explicitBuild=null,bool paste=false)
 		{
 			if(General.Map==null || General.Map.Map!=map) {ReleaseCapture();return;}
@@ -685,7 +727,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				}
 				foreach(var t in map.Things)
 					if(!previousThings.Contains(t)) p.Actors.Add(Placement.ActorKey(t));
-				if(p.Built.Count>0) Remember(p);
+				Result=placedRooms;
+				if(!paste && Extend!=null && (name=="Draw sector" || name=="Draw grid" || name=="Grid cells"))
+					Extend(p,shape,bounds,placedRooms);
+				if(Enabled && p.Built.Count>0) Remember(p);
 			}
 			catch(Exception e){Warn(e);}
 			finally {ReleaseCapture();}

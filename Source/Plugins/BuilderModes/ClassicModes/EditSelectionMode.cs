@@ -153,6 +153,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private bool clearselection; //mxd
 		private bool pasting;
 		private PlacementHistory placement;
+		internal System.Action<HashSet<Sector>,HashSet<Thing>> BuildConfirmed;
 		private bool autodrag; //mxd
 		private PasteOptions pasteoptions;
 		private HeightAdjustMode heightadjustmode; //mxd
@@ -1951,7 +1952,16 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				}
 				
 				repair.Finish();
-				if(placement!=null) {placement.Commit(inserted,pasting);placement=null;}
+				if(placement!=null) placement.Commit(inserted,pasting);
+				if(BuildConfirmed!=null)
+				{
+					var confirmed=BuildConfirmed;BuildConfirmed=null;
+					var linked=placement!=null && placement.Result!=null?placement.Result:
+						new HashSet<Sector>((inserted??new HashSet<Sector>()).Where(s=>!s.IsDisposed));
+					try {confirmed(linked,new HashSet<Thing>(selectedthings.Where(t=>!t.IsDisposed)));}
+					catch(Exception ex) { General.Interface.DisplayStatus(StatusType.Warning,"Build link failed. "+ex.Message); }
+				}
+				placement=null;
 				// Update cached values
 				General.Map.Data.UpdateUsedTextures();
 				General.Map.Map.Update();

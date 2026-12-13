@@ -32,6 +32,11 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			return iso.MapMove(e);
 		}
 
+		internal void RevealBuild(IEnumerable<Sector> rooms)
+		{
+			if(InOrbit) iso.RevealBuild(rooms);
+		}
+
 		internal bool OutsideOrbit(object item) {return InOrbit && iso.IsHidden(item);}
 
 		internal void TrimOrbitSelection() {if(InOrbit) iso.TrimSelection();}
@@ -170,6 +175,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			Active=true; camera.Orient(45,35.26438968);
 			Frame();
 			General.Interface.DisplayStatus(StatusType.Action,"ISO   Middle drag orbits   ·   Shift + middle pans   ·   Scroll zooms   ·   Ctrl+Shift+I returns");
+		}
+
+		internal void RevealBuild(IEnumerable<Sector> rooms)
+		{
+			if(CellsActive) StopCells();
+			bool changed=false;
+			foreach(var s in rooms) changed|=hidden.Remove(s.FixedIndex);
+			if(changed) Frame();
 		}
 
 		private void Frame()

@@ -73,17 +73,101 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		internal PointF[] Lines;
 		internal HashSet<Sector> Source;
 		internal HashSet<Thing> Things;
+		// Store geometry identities separately from the prefab. Native sector references
+		// cease to be valid when UDB undoes or rebuilds a boundary.
+		internal string Level;
+		internal HashSet<string> Keys;
+		internal string[] ActorKeys;
+		internal readonly List<HashSet<string>> Versions=new List<HashSet<string>>();
+		internal static string MapKey
+		{
+			get
+			{
+				var path=General.Map.FilePathName;
+				return string.IsNullOrEmpty(path)?null:RoomImage.Digest(System.Text.Encoding.UTF8.GetBytes(
+					Path.GetFullPath(path).ToUpperInvariant()+"|"+General.Map.Options.LevelName));
+			}
+		}
+		internal static PointF[] Outline(IEnumerable<Sector> rooms)
+		{
+			return rooms.SelectMany(s=>s.Sidedefs).Select(s=>s.Line).Distinct()
+				.SelectMany(l=>new[]{l.Start.Position,l.End.Position}).Select(p=>new PointF((float)p.x,(float)p.y)).ToArray();
+		}
+		internal void Track(HashSet<Sector> rooms)
+		{
+			if(Keys!=null && !Versions.Any(v=>v.SetEquals(Keys))) Versions.Insert(0,Keys);
+			if(Versions.Count>64) Versions.RemoveAt(Versions.Count-1);
+			Source=rooms;Count=rooms.Count;Lines=Outline(rooms);
+			Keys=new HashSet<string>(rooms.Select(RoomImage.Shape));
+			Level=MapKey;
+			ActorKeys=Things==null?new string[0]:Things.Where(t=>!t.IsDisposed).Select(Placement.ActorKey).ToArray();
+		}
+		internal bool Extend(Placement edit,Dictionary<Sector,string> before,Dictionary<Sector,double[]> bounds,HashSet<Sector> added)
+		{
+			if(Source==null || Keys==null || Source.Any(s=>!before.ContainsKey(s))) return false;
+			var keys=new HashSet<string>(Source.Select(s=>before[s]));
+			if(!keys.Overlaps(edit.Before.Keys)) return false;
+			var next=new HashSet<Sector>(Source.Where(s=>!s.IsDisposed));
+			next.UnionWith(added);
+			if(next.Count==0) return false;
+			if(PlacementHistory.Enabled) PlacementHistory.Combine(keys,edit,next,Title,before,bounds);
+			Track(next);
+			return true;
+		}
+		internal bool Resolve()
+		{
+			if(Source!=null && Source.Count>0 && Source.All(s=>!s.IsDisposed && s.Map==General.Map.Map)) return true;
+			if(!string.IsNullOrEmpty(Level) && Level!=MapKey) return false;
+			if(Keys!=null)
+			{
+				var live=PlacementHistory.Live();
+				var match=new[]{Keys}.Concat(Versions).FirstOrDefault(set=>set.Count>0 && set.All(k=>live.ContainsKey(k) && live[k]!=null));
+				if(match==null) return false;
+				Source=new HashSet<Sector>(match.Select(k=>live[k]));
+				var wanted=new HashSet<string>(ActorKeys??new string[0]);
+				Things=new HashSet<Thing>(General.Map.Map.Things.Where(t=>wanted.Contains(Placement.ActorKey(t)))
+					.GroupBy(Placement.ActorKey).Where(g=>g.Count()==1).Select(g=>g.First()));
+				return true;
+			}
+			// Legacy previews store absolute map endpoints. Require an exact, complete
+			// edge set and sector count before linking an older build.
+			if(Lines==null || Lines.Length==0) return false;
+			var edges=new HashSet<Tuple<PointF,PointF>>();
+			for(int i=0;i<Lines.Length;i+=2) edges.Add(Edge(Lines[i],Lines[i+1]));
+			var candidates=new HashSet<Sector>();
+			foreach(var s in General.Map.Map.Sectors)
+			{
+				if(s.Sidedefs.Count==0) continue;
+				if(s.Sidedefs.All(sd=>edges.Contains(Edge(new PointF((float)sd.Line.Start.Position.x,(float)sd.Line.Start.Position.y),
+					new PointF((float)sd.Line.End.Position.x,(float)sd.Line.End.Position.y))))) candidates.Add(s);
+			}
+			if(candidates.Count!=Count || Outline(candidates).Length!=Lines.Length) return false;
+			Track(candidates);
+			return true;
+		}
+		private static Tuple<PointF,PointF> Edge(PointF a,PointF b)
+		{
+			return a.X<b.X || (a.X==b.X && a.Y<=b.Y)?Tuple.Create(a,b):Tuple.Create(b,a);
+		}
 		public override string ToString(){return Title+"   ·   "+Count;}
 		internal static SavedBuild Read(string file,out byte[] bytes,bool load)
 		{
 			using(var r=new BinaryReader(File.OpenRead(file)))
 			{
-				if(r.ReadInt32()!=0x55444231) throw new InvalidDataException();
+				int version=r.ReadInt32();
+				if(version!=0x55444231 && version!=0x55444232) throw new InvalidDataException();
 				var item=new SavedBuild {FileName=file,Title=r.ReadString(),Count=r.ReadInt32()};
 				int n=r.ReadInt32();
 				if(n<2 || n%2!=0 || n>2000000 || n*8L>r.BaseStream.Length-r.BaseStream.Position) throw new InvalidDataException();
 				item.Lines=new PointF[n];
 				for(int i=0;i<n;i++) item.Lines[i]=new PointF(r.ReadSingle(),r.ReadSingle());
+				if(version==0x55444232)
+				{
+					item.Level=r.ReadString();item.Keys=new HashSet<string>();
+					for(int i=RoomImage.Count(r,1000000);i>0;i--) item.Keys.Add(r.ReadString());
+					item.ActorKeys=new string[RoomImage.Count(r,1000000)];
+					for(int i=0;i<item.ActorKeys.Length;i++) item.ActorKeys[i]=r.ReadString();
+				}
 				int length=r.ReadInt32();
 				if(length<1 || length!=r.BaseStream.Length-r.BaseStream.Position) throw new InvalidDataException();
 				bytes=load?r.ReadBytes(length):null;
@@ -95,8 +179,13 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			string temp=FileName+"."+Guid.NewGuid().ToString("N")+".tmp";
 			using(var w=new BinaryWriter(File.Create(temp)))
 			{
-				w.Write(0x55444231);w.Write(Title);w.Write(Count);w.Write(Lines.Length);
+				w.Write(Keys==null?0x55444231:0x55444232);w.Write(Title);w.Write(Count);w.Write(Lines.Length);
 				foreach(var p in Lines) {w.Write(p.X);w.Write(p.Y);}
+				if(Keys!=null)
+				{
+					w.Write(Level??"");w.Write(Keys.Count);foreach(var key in Keys) w.Write(key);
+					w.Write(ActorKeys.Length);foreach(var key in ActorKeys) w.Write(key);
+				}
 				w.Write(bytes.Length);w.Write(bytes);
 			}
 			if(File.Exists(FileName)) File.Replace(temp,FileName,FileName+".previous");
@@ -125,10 +214,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			AddWide(layout,new Label {Text="SAVED BUILDS",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0);
 			AddWide(layout,list,1);AddWide(layout,preview,2);AddWide(layout,title,3);
 			AddButton(layout,"Save new",0,4,()=>Save(null,Selected()));
-			AddButton(layout,"Update",1,4,()=>Save(RequireItem(),Selected()));
+			AddButton(layout,"Update",1,4,UpdateBuild);
 			AddButton(layout,"+ Sectors",0,5,()=>Modify(true));
 			AddButton(layout,"− Sectors",1,5,()=>Modify(false));
-			AddButton(layout,"Select source",0,6,()=>SelectSource(RequireItem()));
+			AddButton(layout,"Select in map",0,6,()=>SelectSource(RequireItem()));
 			AddButton(layout,"Remove",1,6,Remove);
 			AddButton(layout,"Place copy",0,7,()=>Place(RequireItem(),false));
 			AddButton(layout,"Move last",1,7,()=>Place(RequireItem(),true));
@@ -142,7 +231,16 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			limits.Click+=(s,e)=>Run(HistorySettings);
 			AddWide(layout,limits,10);
 			AddWide(layout,note,11);Controls.Add(layout);
-			list.SelectedIndexChanged+=(s,e)=>{ title.Text=Current==null?"":Current.Title;preview.Invalidate(); };
+			list.SelectedIndexChanged+=(s,e)=>{
+				var item=Current;
+				title.Text=item==null?"":item.Title;
+				preview.Invalidate();
+				if(item!=null && item.Keys==null && General.Map!=null && General.Editing.Mode is SectorsMode)
+				{
+					try {item.Resolve();}
+					catch(Exception ex){note.Text=ex.GetBaseException().Message;}
+				}
+			};
 			list.DoubleClick+=(s,e)=>Run(()=>Place(RequireItem(),false));
 			preview.Paint+=PaintPreview;
 		}
@@ -173,13 +271,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 		internal void ClearMap()
 		{
-			ticket=null;recent=null;placed=null;list.Items.Clear();title.Clear();preview.Invalidate();
+			PlacementHistory.Extend=null;ticket=null;recent=null;placed=null;list.Items.Clear();title.Clear();preview.Invalidate();
 		}
 		internal void Open()
 		{
 			ClearMap();
 			try
 			{
+				PlacementHistory.Extend=ExtendBuild;
 				var app=new DirectoryInfo(General.AppPath);
 				var root=app.Parent;
 				if(root!=null && root.Name=="GIT_Build") root=root.Parent;
@@ -192,11 +291,35 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					catch(IOException){bad++;}
 					catch(InvalidDataException){bad++;}
 				}
+				RefreshLinks();
 				if(list.Items.Count>0) list.SelectedIndex=0;
 				note.Text=bad>0?"Skipped "+bad+" unreadable builds.":"Select rooms in Sectors Mode. Name your build and click Save new.";
 			}
 			catch(Exception e){note.Text=e.Message;}
 		}
+		internal void RefreshLinks()
+		{
+			if(list.Items.Count==0 || General.Map==null) return;
+			var live=PlacementHistory.Live();
+			var active=SavedBuild.MapKey;
+			foreach(SavedBuild item in list.Items)
+			{
+				if(item.Keys==null || (!string.IsNullOrEmpty(item.Level) && item.Level!=active)) continue;
+				var match=new[]{item.Keys}.Concat(item.Versions).FirstOrDefault(set=>set.Count>0 &&
+					set.All(k=>live.ContainsKey(k) && live[k]!=null));
+				if(match==null)
+				{
+					if(item.Source!=null && item.Source.Any(s=>s.IsDisposed)) item.Source=null;
+					continue;
+				}
+				item.Source=new HashSet<Sector>(match.Select(k=>live[k]));
+				var wanted=new HashSet<string>(item.ActorKeys??new string[0]);
+				item.Things=new HashSet<Thing>(General.Map.Map.Things.Where(t=>wanted.Contains(Placement.ActorKey(t))).GroupBy(Placement.ActorKey).Where(g=>g.Count()==1).Select(g=>g.First()));
+				item.Lines=SavedBuild.Outline(item.Source);item.Count=item.Source.Count;
+			}
+			list.Refresh();preview.Invalidate();
+		}
+
 		private void PaintPreview(object sender,PaintEventArgs e)
 		{
 			var item=Current;
@@ -228,19 +351,19 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		}
 		private static bool Linked(SavedBuild item)
 		{
-			return item.Source!=null && item.Source.All(s=>!s.IsDisposed && s.Map==General.Map.Map);
+			return item.Resolve();
 		}
 		private void SelectSource(SavedBuild item)
 		{
-			if(!Linked(item)) throw new InvalidOperationException("Source unavailable. Place a copy or select rooms and use Update to relink.");
-			if(item.Source.Any(s=>BuilderPlug.Me.OutsideOrbit(s))) throw new InvalidOperationException("Exit ISO first to reach the whole build.");
+			if(!Linked(item)) throw new InvalidOperationException("No exact match in this map. Use Place copy or select the full build and click Update to relink.");
+			BuilderPlug.Me.RevealBuild(item.Source);
 			if(!(General.Editing.Mode is SectorsMode)) General.Editing.ChangeMode(new SectorsMode());
 			var mode=General.Editing.Mode as SectorsMode;
 			if(mode==null) return;
 			SetSelection(item.Source);
 			if(item.Things!=null) foreach(var t in item.Things) if(!t.IsDisposed && t.Map==General.Map.Map) t.Selected=true;
 			mode.RefreshCells();General.Interface.RedrawDisplay();
-			note.Text="Source selected. Change your selection and click Update to replace this snapshot.";
+			note.Text="Selected all "+item.Source.Count+" sectors. Use + or − to change membership.";
 		}
 
 		private static void SetSelection(IEnumerable<Sector> rooms)
@@ -254,6 +377,63 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			}
 		}
 
+		private string NextTitle()
+		{
+			var used=new HashSet<string>(list.Items.Cast<SavedBuild>().Select(b=>b.Title),StringComparer.OrdinalIgnoreCase);
+			int n=list.Items.Count+1;
+			while(used.Contains("Build "+n)) n++;
+			return "Build "+n;
+		}
+
+		private void UpdateBuild()
+		{
+			var item=RequireItem();
+			if(!Linked(item))
+			{
+				var chosen=Selected();
+				if(MessageBox.Show(this,"This build has no matching source here. Replace it with the selected sectors and link it to this location?",
+					"Relink "+item.Title,MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
+				Save(item,chosen);
+				return;
+			}
+			var rooms=new HashSet<Sector>(item.Source);
+			if(General.Editing.Mode is SectorsMode)
+			{
+				var extra=General.Map.Map.GetSelectedSectors(true).Where(s=>!rooms.Contains(s)).ToArray();
+				if(extra.Length>0)
+				{
+					var result=MessageBox.Show(this,"Include "+extra.Length+" other selected sectors in "+item.Title+"? No updates only its current members.",
+						"Update build",MessageBoxButtons.YesNoCancel);
+					if(result==DialogResult.Cancel) return;
+					if(result==DialogResult.Yes) rooms.UnionWith(extra);
+				}
+			}
+			else if(!General.Editing.ChangeMode(new SectorsMode())) return;
+			SelectSource(Save(item,rooms,true));
+		}
+
+		private void ConfirmPlacement(SavedBuild parent,byte[] prefab,bool relocate,HashSet<Sector> rooms,HashSet<Thing> things)
+		{
+			if(rooms.Count==0) {note.Text="Placement has no surviving sectors to link.";return;}
+			var item=new SavedBuild{Things=things,Title=relocate?parent.Title:NextTitle(),
+				FileName=relocate?parent.FileName:Path.Combine(folder,Guid.NewGuid().ToString("N")+".udbbuild")};
+			if(relocate && parent.Keys!=null) {item.Keys=parent.Keys;item.Versions.AddRange(parent.Versions);}
+			item.Track(rooms);
+			item.Write(prefab);
+			if(relocate && list.Items.Contains(parent)) list.Items[list.Items.IndexOf(parent)]=item;
+			else list.Items.Insert(0,item);
+			list.SelectedItem=item;recent=item;title.Text=item.Title;preview.Invalidate();
+			note.Text=item.Title+" linked to "+rooms.Count+" placed sectors. Select in map grabs this copy.";
+		}
+
+		private void ExtendBuild(Placement edit,Dictionary<Sector,string> before,Dictionary<Sector,double[]> bounds,HashSet<Sector> added)
+		{
+			if(added.Count==0) return;
+			var item=Current;
+			if(item==null || !item.Extend(edit,before,bounds,added)) return;
+			list.Refresh();preview.Invalidate();
+			note.Text=item.Title+" now includes "+item.Count+" sectors. Click Update to save the edited prefab.";
+		}
 		private void Modify(bool add)
 		{
 			var item=RequireItem();
@@ -271,11 +451,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			var map=General.Map.Map;
 			var item=new SavedBuild{Source=rooms,Count=rooms.Count,
 				Title=title.Text.Trim(),FileName=previous==null?Path.Combine(folder,Guid.NewGuid().ToString("N")+".udbbuild"):previous.FileName};
+			if(previous!=null && previous!=Current) item.Title=previous.Title;
 			if(item.Title.Length==0 || (previous==null && Current!=null && item.Title==Current.Title))
-				item.Title="Build "+(list.Items.Count+1);
-			var lines=rooms.SelectMany(s=>s.Sidedefs).Select(s=>s.Line).Distinct().ToArray();
-			item.Lines=lines.SelectMany(l=>new[]{l.Start.Position,l.End.Position}).Select(p=>new PointF((float)p.x,(float)p.y)).ToArray();
-			if(item.Lines.Length<2) throw new InvalidOperationException("This selection has no walls.");
+				item.Title=NextTitle();
+			if(rooms.Count==0 || rooms.Any(s=>s.Sidedefs.Count==0)) throw new InvalidOperationException("This selection has no walls.");
 			var oldRooms=map.GetSelectedSectors(true).ToArray();
 			var oldLines=map.GetSelectedLinedefs(true).ToArray();
 			var oldVertices=map.GetSelectedVertices(true).ToArray();
@@ -298,7 +477,14 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				foreach(var v in oldVertices) v.Selected=true;
 				foreach(var t in oldThings) t.Selected=true;
 			}
+			if(previous!=null && retainThings && previous.Keys!=null)
+			{
+				item.Keys=previous.Keys;
+				item.Versions.AddRange(previous.Versions);
+			}
+			item.Track(rooms);
 			item.Write(bytes);
+			if(previous!=null && recent==previous) {recent=item;placed=bytes;}
 			if(previous==null) list.Items.Insert(0,item);
 			else list.Items[list.Items.IndexOf(previous)]=item;
 			list.SelectedItem=item;title.Text=item.Title;preview.Invalidate();
@@ -316,7 +502,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			preview.Invalidate();note.Text="Removed from library.";
 		}
 
-		private void Place(SavedBuild item,bool reposition)
+		private void Place(SavedBuild item,bool reposition,bool relocate=false)
 		{
 			byte[] bytes;
 			if(reposition)
@@ -335,6 +521,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			var edit=General.Editing.Mode as EditSelectionMode;
 			if(edit==null || !edit.Pasting || General.Map.UndoRedo.NextUndo==before)
 				throw new InvalidOperationException("Placement did not start. Your saved copy is in Builds.");
+			edit.BuildConfirmed=(rooms,things)=>ConfirmPlacement(item,bytes,relocate || reposition,rooms,things);
 			recent=item;ticket=General.Map.UndoRedo.NextUndo;placed=bytes;
 			note.Text="Position the copy and confirm. Move last reopens the latest placement before other edits.";
 		}
@@ -393,7 +580,16 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		{
 			Run(()=>{
 				var selected=Selected();
-				if(PlacementHistory.Enabled)
+				var linked=list.Items.Cast<SavedBuild>().Where(b=>b.Source!=null && b.Source.IsSupersetOf(selected) &&
+					b.Source.All(s=>!s.IsDisposed)).OrderByDescending(b=>b==Current).ThenBy(b=>b.Count).FirstOrDefault();
+				if(linked!=null && linked.Source.Count>selected.Count)
+				{
+					var answer=MessageBox.Show(General.Interface,"Lift all "+linked.Count+" sectors of "+linked.Title+"? Choose No for just the selected sectors.",
+						"Lift build",MessageBoxButtons.YesNoCancel);
+					if(answer==DialogResult.Cancel) return;
+					if(answer==DialogResult.Yes) {list.SelectedItem=linked;SelectSource(linked);}
+				}
+				else if(PlacementHistory.Enabled && linked==null)
 				{
 					var keys=new HashSet<string>(selected.Select(RoomImage.Shape));
 					var source=PlacementHistory.Entries.FirstOrDefault(e=>e.Built.IsSupersetOf(keys));
@@ -461,12 +657,22 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		private void ShowHistory()
 		{
 			var live=PlacementHistory.Live();
-			var available=PlacementHistory.Entries.Where(p=>p.Built.All(k=>live.ContainsKey(k) && live[k]!=null)).ToArray();
-			if(available.Length==0) throw new InvalidOperationException("No recorded placements with intact outlines. History starts with new edits.");
+			// The library owns membership. Keep independent edits visible only when
+			// they are not already represented by a complete linked build.
+			var linked=list.Items.Cast<SavedBuild>().Where(item=>item.Resolve()).ToList();
+			var groups=linked.Select(item=>new HashSet<string>(item.Source.Select(RoomImage.Shape))).ToArray();
+			var available=PlacementHistory.Entries.Where(p=>p.Built.All(k=>live.ContainsKey(k) && live[k]!=null) &&
+				!groups.Any(set=>set.IsSupersetOf(p.Built))).ToArray();
+			if(available.Length==0 && linked.Count==0) throw new InvalidOperationException("No recorded placements with intact outlines. History starts with new edits.");
 			using(var dialog=new Form {Text="Placement history",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(500,374),
 				MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog,ShowInTaskbar=false})
 			{
 				var rows=new ListBox{Left=14,Top=14,Width=472,Height=235,IntegralHeight=false,HorizontalScrollbar=true};
+				foreach(var item in linked)
+				{
+					var room=item.Source.First();
+					rows.Items.Add(item.Title+"    /    "+item.Source.Count+" sectors    /    #"+room.Index+"    Z "+room.FloorHeight);
+				}
 				foreach(var record in available)
 				{
 					var room=live[record.Built.First()];
@@ -476,8 +682,10 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				rows.SelectedIndexChanged+=(a,b)=>{
 					if(rows.SelectedIndex<0) return;
 					Placement p;
-					try { p=PlacementHistory.Expand(available[rows.SelectedIndex]); }
+					int index=rows.SelectedIndex;
+					try { p=index<linked.Count?PlacementHistory.Find(linked[index].Source):PlacementHistory.Expand(available[index-linked.Count]); }
 					catch(Exception ex){status.Text="Cannot load placement. "+ex.Message;return;}
+					if(p==null) {status.Text="Whole build linked. No exact restoration record. Lift will offer footprint choices.";return;}
 					status.Text=p.Matches(live)?"Original footprint available. Select the build, then use Lift selected sectors to restore and reposition it."
 						:"Surrounding geometry has changed. Automatic restoration is unavailable. You can still select the build.";
 				};
@@ -489,17 +697,30 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				dialog.AcceptButton=pick;dialog.CancelButton=cancel;
 				var choice=dialog.ShowDialog(this);
 				if((choice!=DialogResult.OK && choice!=DialogResult.Yes) || rows.SelectedIndex<0) return;
-				var chosen=PlacementHistory.Expand(available[rows.SelectedIndex]);
+				if(rows.SelectedIndex<linked.Count)
+				{
+					list.SelectedItem=linked[rows.SelectedIndex];
+					SelectSource(Current);
+					if(choice==DialogResult.Yes) Lift();
+					return;
+				}
+				var chosen=PlacementHistory.Expand(available[rows.SelectedIndex-linked.Count]);
 				var selected=new HashSet<Sector>(chosen.Built.Select(k=>live[k]));
 				SelectSource(new SavedBuild {Source=selected,Things=chosen.FindActors()});
 				if(choice==DialogResult.Yes) Lift(); else note.Text="Selected "+chosen.Name+". Use Lift selected sectors to reposition.";
 			}
 		}
 
+		private SavedBuild SaveLift(HashSet<Sector> rooms)
+		{
+			var linked=list.Items.Cast<SavedBuild>().OrderByDescending(x=>x==Current).FirstOrDefault(item=>item.Source!=null && item.Source.SetEquals(rooms));
+			return Save(linked,rooms,linked!=null);
+		}
+
 		private void RestoreRemembered(HashSet<Sector> rooms,SectorsMode mode,Placement record,Dictionary<string,Sector> live)
 		{
 			foreach(var t in record.FindActors()) t.Selected=true;
-			var item=Save(null,rooms);
+			var item=SaveLift(rooms);
 			try {record.Restore(live,item.Things.ToArray());}
 			catch
 			{
@@ -520,7 +741,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				General.Interface.RedrawDisplay();
 			}
 			item.Source=null;item.Things=null;
-			Place(item,false);
+			Place(item,false,true);
 		}
 
 		private void Lift()
@@ -535,17 +756,23 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			string reason=matches?"Restore the original walls, sectors and heights. Lift the current build with its edits.":
 				latest?"Undo the entire latest placement of "+recent.Title+" and pick up that original build, regardless of selection.":
 				!PlacementHistory.Enabled?"Restore unavailable. Remember is off.":record==null?"No matching placement for this selection.":"Restore unavailable. Nearby geometry changed.";
-			var connected=new HashSet<Sector>();
-			var queue=new Queue<Sector>();
-			queue.Enqueue(rooms.First());
-			while(queue.Count>0)
+			var components=new List<HashSet<Sector>>();
+			var remaining=new HashSet<Sector>(rooms);
+			while(remaining.Count>0)
 			{
-				var room=queue.Dequeue();
-				if(!connected.Add(room)) continue;
-				foreach(var side in room.Sidedefs)
-					if(side.Other!=null && rooms.Contains(side.Other.Sector) && !connected.Contains(side.Other.Sector)) queue.Enqueue(side.Other.Sector);
+				var connected=new HashSet<Sector>();
+				var queue=new Queue<Sector>();
+				queue.Enqueue(remaining.First());
+				while(queue.Count>0)
+				{
+					var room=queue.Dequeue();
+					if(!remaining.Remove(room)) continue;
+					connected.Add(room);
+					foreach(var side in room.Sidedefs)
+						if(side.Other!=null && remaining.Contains(side.Other.Sector)) queue.Enqueue(side.Other.Sector);
+				}
+				components.Add(connected);
 			}
-			bool disconnected=connected.Count!=rooms.Count;
 			var mode=(SectorsMode)General.Editing.Mode;
 			var boundary=rooms.SelectMany(s=>s.Sidedefs).Where(sd=>sd.Other==null || !rooms.Contains(sd.Other.Sector)).ToList();
 			if(boundary.Count==0) throw new InvalidOperationException("The selected sectors have no outer boundary.");
@@ -553,6 +780,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			int neighbors=boundary.Where(sd=>sd.Other!=null).Select(sd=>sd.Other.Sector).Distinct().Count();
 			bool triggers=rooms.SelectMany(s=>s.Sidedefs).Any(sd=>sd.Line.Action!=0 || sd.Line.Tags.Any(t=>t!=0));
 			var hosts=FillCandidates(rooms,boundary);
+			// Never extend one host across unrelated detached parts.
+			if(components.Count>1) hosts.RemoveAll(candidate=>components.Any(part=>
+				!part.Any(s=>s.Sidedefs.Any(sd=>sd.Other!=null && sd.Other.Sector==candidate))));
 			Sector host;
 			bool restore;
 			if(!ChooseFootprint(rooms.Count,neighbors,enclosed,hosts,triggers,label,reason,latest,out restore,out host)) return;
@@ -562,9 +792,9 @@ namespace CodeImp.DoomBuilder.BuilderModes
 				else if(latest) Place(recent,true);
 				return;
 			}
-			if(disconnected) throw new InvalidOperationException("For manual fill, lift one connected group at a time.");
-			var things=General.Map.Map.GetSelectedThings(true).Where(t=>rooms.Any(s=>s.Intersect(t.Position))).ToArray();
-			var item=Save(null,rooms);
+
+			var item=SaveLift(rooms);
+			var things=item.Things.ToArray();
 			if(host!=null)
 			{
 				// Capture the surviving lines before UDB disposes the merged sides.
@@ -582,7 +812,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			General.Map.Map.Update();
 			General.Map.ThingsFilter.Update();
 			item.Source=null;item.Things=null;
-			Place(item,false);
+			Place(item,false,true);
 		}
 	}
 }

@@ -597,6 +597,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		public override void OnRedoEnd()
 		{
 			base.OnRedoEnd();
+			if(shelf!=null) shelf.RefreshLinks();
 			undoredopanel.UpdateList();
 		}
 		
@@ -604,6 +605,7 @@ namespace CodeImp.DoomBuilder.BuilderModes
 		public override void OnUndoEnd()
 		{
 			base.OnUndoEnd();
+			if(shelf!=null) shelf.RefreshLinks();
 			undoredopanel.UpdateList();
 		}
 		

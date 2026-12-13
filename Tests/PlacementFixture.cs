@@ -4,6 +4,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
+using System.Drawing;
 
 class Vector3D
 {
@@ -46,6 +47,7 @@ class Fields : Dictionary<string, UniValue>
 
 class MapElement
 {
+    public MapSet Map => General.Map.Map;
     public Fields Fields = new Fields();
     public Dictionary<string, bool> Flags = new Dictionary<string, bool>();
     public Dictionary<string, bool> GetFlags()
@@ -359,6 +361,65 @@ public class PlacementTest
         foreach (var l in edges) l.Dispose();
     }
 
+    static void BuildCopies(string file)
+    {
+        PlacementHistory.Clear();
+        var source = Room(6000, 0, 512);
+        var original = new SavedBuild { Title = "Build 11" };
+        var originalRooms = new HashSet<Sector> { source };
+        for (int i = 0; i < 6; i++) originalRooms.Add(Room(6016 + 64 * i, 32, 24, source));
+        original.Track(originalRooms);
+        var host = Room(8000, 0, 1024);
+        var prior = RoomImage.Capture(host);
+        var paste = PlacementHistory.Begin("Paste / build");
+        var copy = Room(8100, 120, 512, host);
+        for (int i = 0; i < 6; i++) Room(8116 + 64 * i, 152, 24, copy);
+        paste.Commit(paste.InsertedRooms(), true);
+        var entry = new SavedBuild { Title = "Build 12", FileName = file + ".udbbuild" };
+        entry.Track(paste.Result);
+        PlacementHistory.Extend = (edit, before, bounds, added) => entry.Extend(edit, before, bounds, added);
+        for (int i = 0; i < 3; i++)
+        {
+            var draw = PlacementHistory.Begin("Draw sector");
+            var ellipse = map.CreateSector();
+            var ring = Enumerable.Range(0, 8).Select(j => map.CreateVertex(new Vector2D(
+                8200 + i * 140 + Math.Round(42 * Math.Cos(j * Math.PI / 4)),
+                300 - Math.Round(28 * Math.Sin(j * Math.PI / 4))))).ToArray();
+            for (int j = 0; j < ring.Length; j++)
+            {
+                var line = map.CreateLinedef(ring[j], ring[(j + 1) % 8]);
+                map.CreateSidedef(line, true, ellipse);
+                map.CreateSidedef(line, false, copy);
+            }
+            draw.Commit();
+        }
+        var other = PlacementHistory.Begin("Draw sector");
+        var external = Room(9800, 0, 64);
+        other.Commit();
+        PlacementHistory.Extend = null;
+        Need(entry.Count == 10 && entry.Source.Contains(copy) && !entry.Source.Contains(external), "copy membership");
+        Need(original.Count == 7 && original.Source.Contains(source) && !original.Source.Overlaps(entry.Source), "original independent");
+        var legacy = new SavedBuild { Count = 10, Lines = entry.Lines };
+        Need(legacy.Resolve() && legacy.Source.SetEquals(entry.Source), "legacy select by complete outline");
+        try
+        {
+            entry.Write(new byte[] { 1, 2, 3 });
+            byte[] bytes;
+            var restored = SavedBuild.Read(entry.FileName, out bytes, true);
+            Need(restored.Resolve() && restored.Source.SetEquals(entry.Source), "select in map after reload");
+            Need(bytes.Length == 3 && restored.Title == "Build 12", "build data");
+            General.Map.IsChanged = false;
+            PlacementHistory.Save();
+            PlacementHistory.Load();
+            var group = PlacementHistory.Find(restored.Source);
+            Need(group != null && group.Built.Count == 10 && group.Name == entry.Title, "one placement after three edits");
+            group.Restore(PlacementHistory.Live(), new Thing[0]);
+            Need(!source.IsDisposed && !external.IsDisposed && copy.IsDisposed, "lift just the copy");
+            Need(RoomImage.Capture(host).SequenceEqual(prior), "host before ellipses");
+        }
+        finally { File.Delete(entry.FileName); }
+        PlacementHistory.Clear();
+    }
     static void DestructivePaste()
     {
         PlacementHistory.Clear();
@@ -567,9 +628,10 @@ public class PlacementTest
         Need(RoomImage.Capture(map.Sectors.First(s => s != neighbor)).SequenceEqual(expected), "closed original wall");
         Need(map.Vertices.Count == 8, "orphan vertices");
         General.Map.IsChanged = false;
+        BuildCopies(file);
         DestructivePaste();
         General.Map.IsChanged = false;
         BudgetChecks(file);
-        return "Passed destructive replacement, conflict, exact room recovery, budgets, compression, spill, migration, eviction, lazy reload, large records, shared wall, attached drag guard, associated Thing, nested lift, metadata, save/reopen, unrelated edits, build height, conflict, checksum and moved footprint";
+        return "Passed independent copy, three ellipse edits, group lift, legacy selection, link reload, destructive replacement, conflict, exact room recovery, budgets, compression, spill, migration, eviction, lazy reload, large records, shared wall, attached drag guard, associated Thing, nested lift, metadata, save/reopen, unrelated edits, build height, conflict, checksum and moved footprint";
     }
 }
