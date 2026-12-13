@@ -186,7 +186,19 @@ class Thing : MapElement
 
 class MapSet
 {
-    public List<Vertex> Vertices = new List<Vertex>();
+    // Match UDB's MapElementCollection during BeginAddRemove. The editor
+    // permits count and indexed access but throws on foreach.
+    public sealed class VertexList : List<Vertex>
+    {
+        public int Locks;
+        public new List<Vertex>.Enumerator GetEnumerator()
+        {
+            if (Locks != 0) throw new NotSupportedException("This array is locked for modification and cannot currently be enumerated.");
+            return base.GetEnumerator();
+        }
+    }
+    public VertexList Vertices = new VertexList();
+    public Vertex GetVertexByIndex(int index) => Vertices[index];
     public List<Sector> Sectors = new List<Sector>();
     public List<Thing> Things = new List<Thing>();
     public Sector CreateSector()
@@ -240,10 +252,12 @@ class MapSet
 
     public void BeginAddRemove()
     {
+        Vertices.Locks++;
     }
 
     public void EndAddRemove()
     {
+        if (--Vertices.Locks < 0) throw new Exception("Unbalanced map unlock");
     }
 
     public void Update()

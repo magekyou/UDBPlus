@@ -285,7 +285,17 @@ namespace CodeImp.DoomBuilder.BuilderModes
 					foreach(var edge in edges)
 						if(!edge.IsDisposed && (Island || (edge.Front==null && edge.Back==null))) edge.Dispose();
 					var vertices=new Dictionary<Vector2D,Vertex>();
-					foreach(var v in map.Vertices) if(!vertices.ContainsKey(v.Position)) vertices.Add(v.Position,v);
+					// UDB locks collection enumeration until EndAddRemove. Index the
+					// remaining vertices after disposal, before creating new geometry.
+					if(!Island && Before.Count!=0)
+					{
+						int count=map.Vertices.Count;
+						for(int i=0;i<count;i++)
+						{
+							var v=map.GetVertexByIndex(i);
+							if(!vertices.ContainsKey(v.Position)) vertices.Add(v.Position,v);
+						}
+					}
 					var rebuilt=new List<Sector>();
 					if(!Island) foreach(var pair in Before)
 					{

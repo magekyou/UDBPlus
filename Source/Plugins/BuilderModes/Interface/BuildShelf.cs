@@ -508,6 +508,19 @@ namespace CodeImp.DoomBuilder.BuilderModes
 			foreach(var t in record.FindActors()) t.Selected=true;
 			var item=Save(null,rooms);
 			try {record.Restore(live,item.Things.ToArray());}
+			catch
+			{
+				// Rollback recreates sector objects. Resolve them by outline again
+				// so that a failed lift leaves the build selected for retry.
+				var restored=PlacementHistory.Live();
+				if(record.Built.All(k=>restored.ContainsKey(k) && restored[k]!=null))
+				{
+					item.Source=new HashSet<Sector>(record.Built.Select(k=>restored[k]));
+					SetSelection(item.Source);
+					foreach(var t in record.FindActors()) t.Selected=true;
+				}
+				throw;
+			}
 			finally
 			{
 				mode.RefreshCells();
